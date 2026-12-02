@@ -16,6 +16,12 @@
 
 <!-- Pick a slice (click the selected one again for a new slice of that kind); reset training -->
 <div class="absolute bottom-10 right-4 z-[3] flex flex-wrap items-center justify-end gap-1.5 text-xs sm:bottom-5" role="group" aria-label="Loss map slice">
+  <!-- Key for the shading: bright = low loss (valley), dark = high loss (peak) -->
+  <span class="mr-3 inline-flex items-center gap-1.5 text-[10px] text-slate-400" aria-label="Shading: bright is low loss, dark is high loss">
+    low
+    <span class="h-2 w-14 rounded-full border border-white/15 bg-gradient-to-r from-[rgb(56_209_230/0.6)] to-transparent"></span>
+    high loss
+  </span>
   <span class="mr-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Loss slice</span>
   {
     [
@@ -69,6 +75,8 @@
   const EASE_MS = 700;
 
   const canvas = document.getElementById("loss-map") as HTMLCanvasElement;
+  const shade = document.createElement("canvas"); // small height-shading image, scaled up
+  const sctx = shade.getContext("2d")!;
   const ctx = canvas.getContext("2d")!;
   const marker = document.getElementById("loss-marker") as HTMLCanvasElement;
   const mctx = marker.getContext("2d")!;
@@ -112,6 +120,22 @@
       if (v > max) max = v;
     }
     if (!(max > min)) return;
+
+    // Height shading: low loss (valleys) glows cyan, high loss (peaks) fades to dark.
+    shade.width = gx;
+    shade.height = gy;
+    const img = sctx.createImageData(gx, gy);
+    for (let i = 0; i < gx * gy; i++) {
+      const low = 1 - (shown[i] - min) / (max - min); // 1 = lowest loss on the map
+      img.data[i * 4] = CYAN[0];
+      img.data[i * 4 + 1] = CYAN[1];
+      img.data[i * 4 + 2] = CYAN[2];
+      img.data[i * 4 + 3] = 255 * 0.24 * low * low;
+    }
+    sctx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(shade, 0, 0, gx, gy, 0, 0, W, H);
+
     const cx = (c: number) => (c / (gx - 1)) * W;
     const cy = (r: number) => (r / (gy - 1)) * H;
     const at = (c: number, r: number) => shown![r * gx + c];
