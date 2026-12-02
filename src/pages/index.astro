@@ -68,20 +68,58 @@ const year = new Date().getFullYear();
         <div class="space-y-4 text-lg leading-relaxed">
           {site.about.map((p) => <p>{p}</p>)}
         </div>
-        <div>
-          <h3 class="mb-4 text-sm font-semibold uppercase tracking-widest text-slate-500">
-            Technologies
-          </h3>
-          <ul class="flex flex-wrap gap-2">
-            {
-              site.skills.map((s) => (
-                <li class="rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-sm text-slate-300">
-                  {s}
-                </li>
-              ))
-            }
-          </ul>
+        <div class="space-y-8">
+          <div>
+            <h3 class="mb-4 text-sm font-semibold uppercase tracking-widest text-slate-500">
+              Education
+            </h3>
+            <ul class="space-y-4">
+              {
+                site.education.map((e) => (
+                  <li class="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                    <p class="font-semibold text-white">{e.school}</p>
+                    <p class="text-sm text-slate-300">{e.degree}</p>
+                    <p class="mt-1 font-mono text-xs text-slate-500">
+                      {e.period}
+                      {e.note && <span class="text-accent"> · {e.note}</span>}
+                    </p>
+                  </li>
+                ))
+              }
+            </ul>
+          </div>
+          {
+            site.certifications.length > 0 && (
+              <div>
+                <h3 class="mb-3 text-sm font-semibold uppercase tracking-widest text-slate-500">
+                  Certifications
+                </h3>
+                <ul class="space-y-2 text-sm text-slate-300">
+                  {site.certifications.map((c) => <li>{c}</li>)}
+                </ul>
+              </div>
+            )
+          }
         </div>
+      </div>
+
+      <div class="mt-16 grid gap-8 sm:grid-cols-2">
+        {
+          site.skills.map((g) => (
+            <div>
+              <h3 class="mb-3 text-sm font-semibold uppercase tracking-widest text-slate-500">
+                {g.group}
+              </h3>
+              <ul class="flex flex-wrap gap-2">
+                {g.items.map((s) => (
+                  <li class="rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-sm text-slate-300">
+                    {s}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))
+        }
       </div>
     </section>
 
@@ -94,7 +132,7 @@ const year = new Date().getFullYear();
             <li class="relative">
               <span class="absolute -left-[37px] top-1.5 h-3 w-3 rounded-full border-2 border-accent bg-slate-950" />
               <p class="font-mono text-xs uppercase tracking-widest text-slate-500">
-                {job.period}
+                {job.period} · {job.location}
               </p>
               <h3 class="mt-2 text-lg font-semibold text-white">
                 {job.role} ·{" "}
@@ -106,7 +144,14 @@ const year = new Date().getFullYear();
                   <span class="text-accent">{job.company}</span>
                 )}
               </h3>
-              <p class="mt-3 max-w-2xl leading-relaxed">{job.summary}</p>
+              <ul class="mt-3 max-w-3xl space-y-2 leading-relaxed">
+                {job.points.map((pt) => (
+                  <li class="flex gap-3">
+                    <span class="mt-2.5 h-1 w-1 shrink-0 rounded-full bg-accent" />
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
               <ul class="mt-4 flex flex-wrap gap-2">
                 {job.tags.map((t) => (
                   <li class="rounded-full bg-accent-soft px-3 py-1 text-xs font-medium text-accent">{t}</li>
@@ -138,6 +183,7 @@ const year = new Date().getFullYear();
                   )}
                 </div>
               </div>
+              <p class="mb-1 font-mono text-xs uppercase tracking-widest text-slate-500">{p.context}</p>
               <h3 class="text-lg font-semibold text-white transition group-hover:text-accent">{p.title}</h3>
               <p class="mt-3 flex-1 text-sm leading-relaxed">{p.description}</p>
               <ul class="mt-6 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-slate-500">
