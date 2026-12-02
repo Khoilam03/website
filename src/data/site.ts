@@ -11,7 +11,6 @@ export const site = {
   description:
     "Khoi Lam — data and AI professional working across analytics, forecasting, machine learning, and AI-enabled applications.",
   email: "khoi.lam1123@gmail.com",
-  phone: "+1 (346) 454-1995",
   resumeUrl: "/Khoi-Lam-Resume.pdf", // file lives in /public. Leave empty to hide.
   availableForWork: false,
 
