@@ -33,7 +33,6 @@
   const BATCH = 8; // mini-batch size
   const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
   const LOSS_END = 0.5; // the progress target: training loss (cross-entropy)
-  const MAX_CYCLES = 30; // then a new run with new data
   const TRAIN_N = 200;
   const TEST_N = 150;
   // 5 inputs. x₁ and x₂ carry the pattern; the others are there to be discovered by slicing:
@@ -588,6 +587,18 @@
     emitBoundary();
   });
 
+  // The visitor pressed "reset": start a new training run (new data, fresh weights).
+  // Training never resets on its own — it keeps going until the visitor asks.
+  window.addEventListener("nn:reset-request", () => {
+    init(LAYERS);
+    emit("nn:reset", 0);
+    startCycle();
+    phase = "forward";
+    phaseStart = performance.now();
+    emitStats();
+    emitBoundary();
+  });
+
   // The visitor changed the dropout rate in the About section: retrain from the top.
   window.addEventListener("nn:set-dropout", (e) => {
     const p = (e as CustomEvent<{ p: number }>).detail.p;
@@ -805,10 +816,6 @@
       if (p >= 1 && !reachedTarget) {
         reachedTarget = true;
         logEvent(`Target reached · ${steps} steps`);
-      }
-      if (cycles >= MAX_CYCLES) {
-        resetPending = true;
-        logEvent(`Run ${runNumber} done · test accuracy ${Math.round(testAcc * 100)}%`);
       }
       emit("nn:backprop", p);
       emitStats();
