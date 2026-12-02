@@ -142,8 +142,8 @@
 
   // ── Timeline ─────────────────────────────────────────────
   type Phase = "forward" | "loss" | "backward" | "update";
-  const T_LAYER = 620;
-  const dur = (p: Phase) => (p === "forward" || p === "backward" ? (L - 1) * T_LAYER : 900);
+  const T_LAYER = 340;
+  const dur = (p: Phase) => (p === "forward" || p === "backward" ? (L - 1) * T_LAYER : 500);
   let phase: Phase = "forward";
   let phaseStart = 0;
   let last = 0;
