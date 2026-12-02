@@ -96,7 +96,7 @@ const year = new Date().getFullYear();
 
         <div>
           <div data-about-content class="reveal pointer-events-auto relative">
-        <SectionHeading index="01" title="About" />
+        <SectionHeading title="About" />
         <div class="grid gap-12 md:grid-cols-[3fr_2fr]">
           <div class="space-y-4 text-lg font-semibold leading-relaxed text-slate-50 [text-shadow:0_1px_10px_rgb(15_23_42_/_0.95)]">
             {site.about.map((p) => <p>{p}</p>)}
@@ -159,7 +159,7 @@ const year = new Date().getFullYear();
       style="background-image: radial-gradient(48rem 32rem at 0% 0%, rgb(56 209 230 / 0.07), transparent), radial-gradient(40rem 30rem at 100% 100%, rgb(167 139 250 / 0.06), transparent);"
     >
       <div class="reveal mx-auto max-w-5xl px-6">
-        <SectionHeading index="02" title="Experience" />
+        <SectionHeading title="Experience" />
         <ol class="relative ml-6 space-y-14 border-l border-white/10">
           {
             site.experience.map((job) => (
@@ -207,7 +207,7 @@ const year = new Date().getFullYear();
     <!-- ── Projects: light section so the cards stand out ── -->
     <section id="projects" class="bg-slate-400 py-28 text-slate-600">
       <div class="reveal mx-auto max-w-5xl px-6">
-        <SectionHeading index="03" title="Projects" light />
+        <SectionHeading title="Projects" light />
         <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {
             site.projects.map((p) => (
@@ -245,7 +245,7 @@ const year = new Date().getFullYear();
     <!-- ── Contact: dark, static, quiet ── -->
     <section id="contact" class="bg-slate-950 py-32 text-center">
       <div class="mx-auto max-w-3xl px-6">
-        <p class="font-mono text-sm text-slate-500">04. What's next?</p>
+        <p class="font-mono text-sm text-slate-500">What's next?</p>
         <h2 class="mt-4 text-4xl font-bold tracking-tight text-white sm:text-5xl">Let's work together</h2>
         <p class="mx-auto mt-6 max-w-lg text-lg leading-relaxed">
           Whether you have a question, an opportunity, or just want to say hi — my inbox is always open.
