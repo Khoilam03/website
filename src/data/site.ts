@@ -6,7 +6,6 @@
 export const site = {
   name: "Khoi Lam",
   role: "Data & AI Engineer",
-  location: "Houston, TX",
   tagline:
     "I apply data analytics, machine learning, and LLM-powered applications to improve real-world decision-making and operational efficiency.",
   description:
