@@ -17,16 +17,15 @@ const year = new Date().getFullYear();
     <!-- ── Hero: live neural network over a loss-landscape map ── -->
     <section id="top" class="relative overflow-hidden bg-slate-900">
       <LossLandscape />
+      <NeuralNetwork />
       <div
         aria-hidden="true"
-        class="pointer-events-none absolute inset-0 bg-slate-900/60 lg:bg-transparent lg:bg-gradient-to-r lg:from-slate-900/90 lg:via-slate-900/50 lg:to-transparent"
+        class="pointer-events-none absolute inset-0 bg-slate-900/60 lg:bg-transparent lg:bg-gradient-to-r lg:from-slate-900/85 lg:via-slate-900/30 lg:to-transparent"
       >
       </div>
 
-      <div
-        class="relative mx-auto grid min-h-[calc(100vh-4rem)] max-w-6xl items-center gap-12 px-6 py-20 lg:grid-cols-[1fr_1.15fr]"
-      >
-        <div>
+      <div class="relative mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-center px-6 py-20">
+        <div class="max-w-xl">
           {
             site.availableForWork && (
               <p class="mb-6 inline-flex w-fit items-center gap-2 rounded-full border border-accent/30 bg-accent-soft px-3 py-1 text-xs font-medium text-accent">
@@ -73,15 +72,7 @@ const year = new Date().getFullYear();
             </a>
           </div>
         </div>
-
-        <div data-nn-panel class="rounded-2xl border border-white/10 bg-slate-900/40 p-4 sm:p-5">
-          <NeuralNetwork />
-        </div>
       </div>
-
-      <p class="relative mx-auto max-w-6xl px-6 pb-6 font-mono text-[11px] text-slate-500">
-        Background: a loss landscape. Each backpropagation step reshapes it while θ follows the gradient downhill.
-      </p>
     </section>
 
     <!-- ── About: statistics charts in the background ── -->
@@ -194,7 +185,7 @@ const year = new Date().getFullYear();
     </section>
 
     <!-- ── Projects: light section so the cards stand out ── -->
-    <section id="projects" class="bg-slate-100 py-28 text-slate-600">
+    <section id="projects" class="bg-slate-300 py-28 text-slate-600">
       <div class="reveal mx-auto max-w-5xl px-6">
         <SectionHeading index="03" title="Projects" light />
         <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">

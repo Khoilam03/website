@@ -224,11 +224,6 @@
     ctx.arc(ball.x, ball.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle = `rgba(${ORANGE}, 0.85)`;
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText("θ", ball.x + 10, ball.y - 10);
   }
 
   function frame(now: number) {
