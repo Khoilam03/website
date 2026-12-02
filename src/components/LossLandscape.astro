@@ -204,34 +204,53 @@
         mctx.stroke();
       }
     }
-    // pulsing halo
+    // Arrow pointing downhill (direction of the negative gradient), turning smoothly.
+    const target = downhillAngle(current, ball.x, ball.y);
+    let diff = target - heading;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff)); // shortest rotation
+    heading += diff * 0.12;
+
     const pulse = (Math.sin(performance.now() / 400) + 1) / 2;
-    const halo = mctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, 28);
-    halo.addColorStop(0, `rgba(${ORANGE}, ${0.35 + pulse * 0.2})`);
+    const halo = mctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, 18);
+    halo.addColorStop(0, `rgba(${ORANGE}, ${0.28 + pulse * 0.17})`);
     halo.addColorStop(1, `rgba(${ORANGE}, 0)`);
     mctx.fillStyle = halo;
     mctx.beginPath();
-    mctx.arc(ball.x, ball.y, 28, 0, Math.PI * 2);
+    mctx.arc(ball.x, ball.y, 18, 0, Math.PI * 2);
     mctx.fill();
-    // ring
-    mctx.strokeStyle = `rgba(${ORANGE}, ${0.5 + pulse * 0.4})`;
-    mctx.lineWidth = 1.8;
-    mctx.beginPath();
-    mctx.arc(ball.x, ball.y, 11 + pulse * 6, 0, Math.PI * 2);
-    mctx.stroke();
-    // bright core
+
     mctx.save();
+    mctx.translate(ball.x, ball.y);
+    mctx.rotate(heading);
     mctx.shadowColor = `rgba(${ORANGE}, 1)`;
-    mctx.shadowBlur = 16;
+    mctx.shadowBlur = 10;
+    // shaft
+    mctx.strokeStyle = `rgb(${ORANGE})`;
+    mctx.lineWidth = 2;
+    mctx.lineCap = "round";
+    mctx.beginPath();
+    mctx.moveTo(-10, 0);
+    mctx.lineTo(2, 0);
+    mctx.stroke();
+    // head
     mctx.fillStyle = `rgb(${ORANGE})`;
     mctx.beginPath();
-    mctx.arc(ball.x, ball.y, 6, 0, Math.PI * 2);
+    mctx.moveTo(10, 0);
+    mctx.lineTo(0.5, -5);
+    mctx.lineTo(3, 0);
+    mctx.lineTo(0.5, 5);
+    mctx.closePath();
     mctx.fill();
     mctx.restore();
-    mctx.fillStyle = "rgba(255, 237, 213, 0.95)";
-    mctx.beginPath();
-    mctx.arc(ball.x, ball.y, 2.5, 0, Math.PI * 2);
-    mctx.fill();
+  }
+
+  // Direction of steepest descent at (x, y) on the given landscape.
+  let heading = 0;
+  function downhillAngle(bs: Bump[], x: number, y: number) {
+    const gx = field(bs, x + 1, y) - field(bs, x - 1, y);
+    const gy = field(bs, x, y + 1) - field(bs, x, y - 1);
+    if (Math.hypot(gx, gy) < 1e-7) return heading; // flat: keep pointing the same way
+    return Math.atan2(-gy, -gx);
   }
 
   function frame(now: number) {
