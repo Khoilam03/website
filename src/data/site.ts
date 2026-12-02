@@ -16,7 +16,9 @@ export const site = {
   availableForWork: true,
 
   // Add your profiles here, e.g. { label: "GitHub", url: "https://github.com/..." }
-  socials: [] as { label: string; url: string }[],
+  socials: [
+    { label: "LinkedIn", url: "https://www.linkedin.com/in/khoi-lam-a4916a232/" },
+  ] as { label: string; url: string }[],
 
   about: [
     "I'm an early-career data and AI professional with a strong software engineering foundation. My work spans data analytics, forecasting, machine learning, and AI-enabled applications — from evaluating performance across 1,400+ power generation assets to building retrieval-augmented, multi-agent LLM assistants.",
