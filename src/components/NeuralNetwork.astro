@@ -142,8 +142,8 @@
 
   // ── Timeline ─────────────────────────────────────────────
   type Phase = "forward" | "loss" | "backward" | "update";
-  const T_LAYER = 340;
-  const dur = (p: Phase) => (p === "forward" || p === "backward" ? (L - 1) * T_LAYER : 500);
+  const T_LAYER = 450;
+  const dur = (p: Phase) => (p === "forward" || p === "backward" ? (L - 1) * T_LAYER : 650);
   let phase: Phase = "forward";
   let phaseStart = 0;
   let last = 0;
@@ -215,7 +215,7 @@
           const b = pos[l + 1][j];
           const w = dispWeight(l, j, i, kf);
           const m = Math.min(Math.abs(w), 1.5) / 1.5;
-          ctx.strokeStyle = `rgba(${w >= 0 ? CYAN : VIOLET}, ${0.05 + m * 0.22})`;
+          ctx.strokeStyle = `rgba(${w >= 0 ? CYAN : VIOLET}, ${0.04 + m * 0.16})`;
           ctx.lineWidth = 0.4 + m * 1.6;
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
@@ -224,7 +224,7 @@
           if (glow > 0) {
             const g = Math.abs(gradW[l][j][i]) / maxGrad[l];
             if (g < 0.08) continue;
-            ctx.strokeStyle = `rgba(${ORANGE}, ${glow * (0.1 + 0.6 * g)})`;
+            ctx.strokeStyle = `rgba(${ORANGE}, ${glow * (0.08 + 0.45 * g)})`;
             ctx.lineWidth = 0.6 + g * 2.2;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
