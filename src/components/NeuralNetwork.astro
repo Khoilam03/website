@@ -29,7 +29,7 @@
   const SLATE = "148, 163, 184";
 
   // ── Training setup (tuned with offline simulations of this exact network) ──
-  const LR = 0.1; // same with or without dropout, so comparisons are fair
+  const LR = 0.2; // same with or without dropout, so comparisons are fair (0.3+ overshoots)
   const BATCH = 8; // mini-batch size
   const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
   const LOSS_END = 0.5; // the progress target: training loss (cross-entropy)
