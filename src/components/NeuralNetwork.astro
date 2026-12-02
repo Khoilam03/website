@@ -25,6 +25,7 @@
   const CYAN = "56, 209, 230";
   const VIOLET = "167, 139, 250";
   const ORANGE = "251, 146, 60";
+  const BACKPROP_DIM = 0.55; // how strongly the backpropagation (orange) is drawn
   const YELLOW = "250, 204, 21";
   const SLATE = "148, 163, 184";
 
@@ -934,7 +935,7 @@
           if (glow > 0 && live) {
             const g = Math.abs(gradW[l][j][i]) / maxGrad[l];
             if (g < 0.08) continue;
-            ctx.strokeStyle = `rgba(${ORANGE}, ${glow * (0.08 + 0.45 * g)})`;
+            ctx.strokeStyle = `rgba(${ORANGE}, ${glow * BACKPROP_DIM * (0.08 + 0.45 * g)})`;
             ctx.lineWidth = 0.6 + g * 2.2;
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
@@ -988,7 +989,7 @@
             f = 1 - p;
           }
           if (s < 0.2) continue;
-          ctx.fillStyle = `rgba(${color}, ${0.25 + 0.65 * s})`;
+          ctx.fillStyle = `rgba(${color}, ${(0.25 + 0.65 * s) * (phase === "backward" ? BACKPROP_DIM : 1)})`;
           circle(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, 1.4 + s * 2);
           ctx.fill();
         }
@@ -1051,7 +1052,7 @@
           ctx.stroke();
           if (phase === "backward") {
             const ring = Math.min(1, kf * 3) * (0.25 + (0.75 * Math.abs(deltas[l][n])) / maxDelta[l]);
-            ctx.strokeStyle = `rgba(${ORANGE}, ${ring * 0.9})`;
+            ctx.strokeStyle = `rgba(${ORANGE}, ${ring * 0.9 * BACKPROP_DIM})`;
             ctx.lineWidth = 1 + 2 * ring;
             circle(p.x, p.y, R + 3.5);
             ctx.stroke();
@@ -1096,7 +1097,7 @@
         ctx.stroke();
 
         if (ring > 0) {
-          ctx.strokeStyle = `rgba(${ORANGE}, ${ring * 0.9})`;
+          ctx.strokeStyle = `rgba(${ORANGE}, ${ring * 0.9 * BACKPROP_DIM})`;
           ctx.lineWidth = 1 + 2 * ring;
           circle(p.x, p.y, R + 3.5);
           ctx.stroke();
