@@ -6,6 +6,8 @@
 ---
 
 <canvas id="loss-map" aria-hidden="true" class="absolute inset-0 h-full w-full"></canvas>
+<!-- The θ marker gets its own layer above the hero's dark text gradient so it stays bright -->
+<canvas id="loss-marker" aria-hidden="true" class="pointer-events-none absolute inset-0 z-[1] h-full w-full"></canvas>
 
 <script>
   type Bump = { x: number; y: number; s: number; a: number };
@@ -19,21 +21,14 @@
 
   const canvas = document.getElementById("loss-map") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
+  const marker = document.getElementById("loss-marker") as HTMLCanvasElement;
+  const mctx = marker.getContext("2d")!;
   const off = document.createElement("canvas");
   const octx = off.getContext("2d")!;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
 
-  // Keep the θ marker out from behind the network panel so it never looks like a stray dot.
-  function inPanel(x: number, y: number) {
-    const panel = document.querySelector("[data-nn-panel]");
-    if (!panel) return false;
-    const c = canvas.getBoundingClientRect();
-    const p = panel.getBoundingClientRect();
-    const m = 24;
-    return x > p.left - c.left - m && x < p.right - c.left + m && y > p.top - c.top - m && y < p.bottom - c.top + m;
-  }
   const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
   let W = 0;
@@ -156,7 +151,6 @@
       }
       const nx = Math.max(20, Math.min(W - 20, x + dx));
       const ny = Math.max(20, Math.min(H - 20, y + dy));
-      if (inPanel(nx, ny)) break;
       x = nx;
       y = ny;
       pts.push({ x, y });
@@ -171,7 +165,7 @@
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = rect.width;
     H = rect.height;
-    for (const c of [canvas, off]) {
+    for (const c of [canvas, marker, off]) {
       c.width = W * dpr;
       c.height = H * dpr;
     }
@@ -183,10 +177,7 @@
       trail = trail.map(scale);
       path = path.map(scale);
     } else {
-      for (let i = 0; i < 40; i++) {
-        ball = { x: W * rand(0.05, 0.95), y: H * rand(0.08, 0.92) };
-        if (!inPanel(ball.x, ball.y)) break;
-      }
+      ball = { x: W * rand(0.05, 0.95), y: H * rand(0.08, 0.92) };
     }
     renderContours(current);
     composite();
@@ -196,34 +187,51 @@
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(off, 0, 0);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Marker layer (above the text gradient)
+    mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    mctx.clearRect(0, 0, W, H);
 
     // trail
     if (trail.length > 1) {
+      mctx.lineWidth = 2;
+      mctx.lineCap = "round";
       for (let i = 1; i < trail.length; i++) {
-        ctx.strokeStyle = `rgba(${ORANGE}, ${(i / trail.length) * 0.55})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
-        ctx.lineTo(trail[i].x, trail[i].y);
-        ctx.stroke();
+        mctx.strokeStyle = `rgba(${ORANGE}, ${(i / trail.length) * 0.8})`;
+        mctx.beginPath();
+        mctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+        mctx.lineTo(trail[i].x, trail[i].y);
+        mctx.stroke();
       }
     }
-    // marker
+    // pulsing halo
     const pulse = (Math.sin(performance.now() / 400) + 1) / 2;
-    ctx.strokeStyle = `rgba(${ORANGE}, ${0.25 + pulse * 0.35})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, 9 + pulse * 5, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.save();
-    ctx.shadowColor = `rgba(${ORANGE}, 0.9)`;
-    ctx.shadowBlur = 12;
-    ctx.fillStyle = `rgba(${ORANGE}, 0.95)`;
-    ctx.beginPath();
-    ctx.arc(ball.x, ball.y, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    const halo = mctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, 28);
+    halo.addColorStop(0, `rgba(${ORANGE}, ${0.35 + pulse * 0.2})`);
+    halo.addColorStop(1, `rgba(${ORANGE}, 0)`);
+    mctx.fillStyle = halo;
+    mctx.beginPath();
+    mctx.arc(ball.x, ball.y, 28, 0, Math.PI * 2);
+    mctx.fill();
+    // ring
+    mctx.strokeStyle = `rgba(${ORANGE}, ${0.5 + pulse * 0.4})`;
+    mctx.lineWidth = 1.8;
+    mctx.beginPath();
+    mctx.arc(ball.x, ball.y, 11 + pulse * 6, 0, Math.PI * 2);
+    mctx.stroke();
+    // bright core
+    mctx.save();
+    mctx.shadowColor = `rgba(${ORANGE}, 1)`;
+    mctx.shadowBlur = 16;
+    mctx.fillStyle = `rgb(${ORANGE})`;
+    mctx.beginPath();
+    mctx.arc(ball.x, ball.y, 6, 0, Math.PI * 2);
+    mctx.fill();
+    mctx.restore();
+    mctx.fillStyle = "rgba(255, 237, 213, 0.95)";
+    mctx.beginPath();
+    mctx.arc(ball.x, ball.y, 2.5, 0, Math.PI * 2);
+    mctx.fill();
   }
 
   function frame(now: number) {
