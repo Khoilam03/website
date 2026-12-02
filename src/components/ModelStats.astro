@@ -116,6 +116,7 @@ const legend = [
     neuronsOn: number;
     neuronsTotal: number;
     lr: number;
+    lrStart?: number;
     batch: number;
     stepsPerFrame: number;
     samples: number;
@@ -308,7 +309,7 @@ const legend = [
     set("task", `${st.pattern} · ${st.classes ?? 3} classes`);
     set("data", `${st.inputs ?? 2} inputs · ${st.samples} train · ${st.testSamples} test`);
     set("opt", `SGD · batch ${st.batch}`);
-    set("lr", String(st.lr));
+    set("lr", st.lrStart ? `${st.lr.toFixed(3)} ↓ from ${st.lrStart}` : String(st.lr));
     set("fn", "tanh · softmax · CE");
     set("dropout", st.dropout ? `${st.dropout} · ${st.dropped} dropped` : "off");
     set("epoch", st.epoch.toFixed(1));
