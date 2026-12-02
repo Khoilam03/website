@@ -1,18 +1,22 @@
 ---
-// Background neural network for the hero. It actually trains in the browser:
+// Background neural network for the hero: a 2-D binary classifier that really trains in the
+// browser (inputs x, y → tanh hidden layers → sigmoid output = probability of class 1,
+// binary cross-entropy loss, mini-batch SGD, optional dropout).
 //   1. Forward pass  — signals flow left → right (cyan / violet = sign), neurons light up
-//   2. Loss          — the output neurons pulse
+//   2. Loss          — the output neuron pulses
 //   3. Backprop      — gradients flow right → left (orange) and the weights visibly update
 // Each animated cycle shows one sample; like real training, more steps run between
-// "snapshots" (STEPS_PER_CYCLE) so a full training run finishes in a few minutes.
+// "snapshots" (STEPS_PER_CYCLE). Dropped neurons (dropout) appear as dotted ghosts.
 //
-// Visitors can click input / hidden neurons to switch them off (and on again). A switched-off
-// neuron outputs 0 and stops learning, which changes the model and therefore its loss.
+// Visitors can click input / hidden neurons to switch them off (and on again), which
+// restarts training for the new architecture.
 //
-// Events for the loss-landscape map (progress = how far training has come, 0 → 1, from real loss):
-//   nn:reset    — a new training run starts (new landscape)
-//   nn:backprop — one training cycle finished
-//   nn:toggle   — the visitor switched a neuron on/off (the model changed)
+// Events:
+//   nn:reset    — a new training run starts (new data, new landscape)
+//   nn:backprop — one training cycle finished (progress = 0 → 1 from the real training loss)
+//   nn:toggle   — training restarted for a changed model (neuron toggled / dropout changed)
+//   nn:stats    — statistics for the About section
+//   nn:boundary — predictions over the plane + data, for the Experience section
 ---
 
 <canvas id="nn-canvas" aria-hidden="true" class="absolute inset-0 h-full w-full"></canvas>
@@ -23,10 +27,19 @@
   const ORANGE = "251, 146, 60";
   const YELLOW = "250, 204, 21";
   const SLATE = "148, 163, 184";
-  const LR = 0.3;
-  const STEPS_PER_CYCLE = 20;
-  const LOSS_END = 0.01; // a run counts as trained below this dataset loss
-  const MAX_CYCLES = 60; // safety: start a new run if it never gets there
+
+  // ── Training setup (tuned with offline simulations of this exact network) ──
+  const LR = 0.1; // same with or without dropout, so comparisons are fair
+  const BATCH = 8; // mini-batch size
+  const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
+  const LOSS_END = 0.4; // the map's target: training loss (cross-entropy)
+  const MAX_CYCLES = 30; // then a new run with new data
+  const TRAIN_N = 90;
+  const TEST_N = 150;
+  const LABEL_NOISE = 0.1; // 10% of labels changed to another class, so the model can overfit
+  const CLASSES = 3;
+  // Class colours (validated colour-blind-safe set): blue, orange, aqua
+  const CLASS_RGB = ["51, 140, 237", "231, 102, 36", "0, 168, 136"];
 
   const canvas = document.getElementById("nn-canvas") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
@@ -35,23 +48,70 @@
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
   const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
-  // mask: which neurons are on, e.g. "111111|110111111111|…" (the architecture)
+  // mask: which neurons are on, e.g. "11|110111111111|…" (the architecture)
   const emit = (name: string, progress: number) =>
     window.dispatchEvent(
       new CustomEvent(name, {
-        detail: { progress, mask: on.map((layer) => layer.map((b) => (b ? 1 : 0)).join("")).join("|") },
+        detail: { progress, dropout, mask: on.map((layer) => layer.map((b) => (b ? 1 : 0)).join("")).join("|") },
       }),
     );
 
-  // ── Model ────────────────────────────────────────────────
+  // ── Data: 2-D points (x, y) in three classes ─────────────
+  // y is one-hot, e.g. class 2 → [0, 0, 1]
   type Sample = { x: number[]; y: number[] };
+  const PATTERNS: Record<string, () => { x: number[]; c: number }> = {
+    // three interleaved spiral arms
+    spiral: () => {
+      const c = Math.floor(Math.random() * CLASSES);
+      const t = Math.random();
+      const r = 0.1 + 0.85 * t;
+      const a = (2 * Math.PI * c) / CLASSES + t * 1.6 * Math.PI + rand(-0.25, 0.25);
+      return { x: [r * Math.cos(a), r * Math.sin(a)], c };
+    },
+    // three concentric bands
+    rings: () => {
+      const x = rand(-1, 1);
+      const y = rand(-1, 1);
+      const r = Math.hypot(x, y);
+      return { x: [x, y], c: r < 0.45 ? 0 : r < 0.8 ? 1 : 2 };
+    },
+    // three sectors that twist with the radius
+    pinwheel: () => {
+      const x = rand(-1, 1);
+      const y = rand(-1, 1);
+      const a = Math.atan2(y, x) + 2.2 * Math.hypot(x, y);
+      const t = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+      return { x: [x, y], c: Math.floor(t / ((2 * Math.PI) / CLASSES)) % CLASSES };
+    },
+  };
+  let pattern = "spiral";
+  const classOf = (s: Sample) => s.y.indexOf(1);
+  function makeData(n: number): Sample[] {
+    return Array.from({ length: n }, () => {
+      const p = PATTERNS[pattern]();
+      let c = p.c;
+      if (Math.random() < LABEL_NOISE) c = (c + 1 + Math.floor(Math.random() * (CLASSES - 1))) % CLASSES;
+      return { x: p.x, y: Array.from({ length: CLASSES }, (_, k) => (k === c ? 1 : 0)) };
+    });
+  }
+
+  // ── Model ────────────────────────────────────────────────
+  // tanh hidden layers, softmax output = probability of each class, cross-entropy loss.
   let LAYERS: number[] = [];
   let L = 0;
   let W: number[][][] = []; // W[l][j][i]: from neuron i (layer l) to neuron j (layer l+1)
   let B: number[][] = [];
-  let on: boolean[][] = []; // which neurons are switched on
-  let data: Sample[] = [];
-  let sampleIdx = 0;
+  let on: boolean[][] = []; // which neurons are switched on (by the visitor)
+  let data: Sample[] = []; // training set
+  let test: Sample[] = []; // test set (never trained on)
+
+  // Dropout: during each training step every hidden neuron is dropped with probability
+  // `dropout`, and the survivors are scaled by 1/(1−p) ("inverted dropout"). Losses and
+  // accuracy are measured with all neurons on, as at evaluation time.
+  let dropout = 0;
+  let lastU: number[][] = []; // activations of the last forward pass (before dropout)
+  let lastM: number[][] = []; // dropout scale per neuron of the last forward pass (0 = dropped)
+  let dropMask: number[][] = []; // the mask of the training step the animation shows
 
   // What the animation shows for the current cycle
   let acts: number[][] = [];
@@ -66,17 +126,22 @@
   let runStartLoss = 1;
   let cycles = 0;
   let resetPending = false;
+  let reachedTarget = false;
 
   // ── Statistics, published for the About section ("nn:stats") ──
-  const SAMPLES = 6;
   let runNumber = 0;
   let steps = 0; // gradient-descent updates in this run
-  let lossNow = 1;
+  let lossNow = 1; // training loss
+  let testNow = 1; // test loss
+  let trainAcc = 0;
+  let testAcc = 0;
+  let droppedNow = 0; // hidden neurons dropped in the step being shown
   let gradNorm = 0; // ‖∇L‖ for the sample shown in the animation
   let stepSize = 0; // ‖ΔW‖ over the last animation frame (all its steps)
-  let lossHist: { step: number; loss: number }[] = [];
+  let lossHist: { step: number; loss: number; test: number }[] = [];
+  let accHist: { step: number; train: number; test: number }[] = [];
   let stepHist: { step: number; size: number }[] = [];
-  let restarts: number[] = []; // steps at which training restarted (arrow moved / neuron toggled)
+  let restarts: number[] = []; // steps at which training restarted (arrow / neuron / dropout)
   const events: { time: number; text: string }[] = [];
 
   const layerName = (l: number) => (l === 0 ? "input" : `hidden ${l}`);
@@ -84,15 +149,21 @@
     events.unshift({ time: Date.now(), text });
     events.length = Math.min(events.length, 6);
   }
+  function record() {
+    evaluate();
+    lossHist.push({ step: steps, loss: lossNow, test: testNow });
+    accHist.push({ step: steps, train: trainAcc, test: testAcc });
+  }
   function startRun(reason: string) {
     runNumber++;
     steps = 0;
-    lossNow = datasetLoss();
-    lossHist = [{ step: 0, loss: lossNow }];
+    lossHist = [];
+    accHist = [];
     stepHist = [];
     restarts = [];
     gradNorm = 0;
     stepSize = 0;
+    record();
     logEvent(`Run ${runNumber} · ${reason}`);
   }
   function emitStats() {
@@ -105,19 +176,29 @@
       neuronsOn: onCounts.reduce((a, b) => a + b, 0),
       neuronsTotal: LAYERS.reduce((a, b) => a + b, 0),
       lr: LR,
-      batch: 1,
+      batch: BATCH,
       stepsPerFrame: STEPS_PER_CYCLE,
-      samples: SAMPLES,
+      samples: TRAIN_N,
+      testSamples: TEST_N,
+      pattern,
+      classes: CLASSES,
+      labelNoise: LABEL_NOISE,
+      dropout,
+      dropped: droppedNow,
       run: runNumber,
       steps,
-      epoch: steps / SAMPLES,
+      epoch: (steps * BATCH) / TRAIN_N,
       loss: lossNow,
+      test: testNow,
+      trainAcc,
+      testAcc,
       startLoss: runStartLoss,
       target: LOSS_END,
       progress: progressFrom(lossNow),
       gradNorm,
       stepSize,
       lossHist,
+      accHist,
       stepHist,
       restarts,
       events,
@@ -126,52 +207,78 @@
     window.dispatchEvent(new CustomEvent("nn:stats", { detail: stats }));
   }
 
+  // The model's prediction over the whole plane (for the Experience section's plot).
+  function emitBoundary() {
+    const GX = 72;
+    const GY = 48;
+    // values[(r * GX + c) * CLASSES + k] = probability of class k at grid point (c, r)
+    const values = new Float32Array(GX * GY * CLASSES);
+    for (let r = 0; r < GY; r++)
+      for (let c = 0; c < GX; c++) {
+        const x = -1 + (2 * c) / (GX - 1);
+        const y = 1 - (2 * r) / (GY - 1);
+        const p = fwd([x, y])[L - 1];
+        for (let k = 0; k < CLASSES; k++) values[(r * GX + c) * CLASSES + k] = p[k];
+      }
+    const pts = (set: Sample[]) => set.map((s) => [s.x[0], s.x[1], classOf(s)]);
+    const detail = {
+      gx: GX,
+      gy: GY,
+      classes: CLASSES,
+      colors: CLASS_RGB,
+      values,
+      train: pts(data),
+      test: pts(test),
+      pattern,
+      trainAcc,
+      testAcc,
+    };
+    (window as unknown as { __nnBoundary: typeof detail }).__nnBoundary = detail;
+    window.dispatchEvent(new CustomEvent("nn:boundary", { detail }));
+  }
+
   function init(layers: number[]) {
     const sameShape = layers.join() === LAYERS.join();
     LAYERS = layers;
     L = layers.length;
     if (!sameShape) on = LAYERS.map((n) => Array(n).fill(true));
-    for (let attempt = 0; attempt < 5; attempt++) {
-      initWeights();
-      data = Array.from({ length: 6 }, () => ({
-        x: Array.from({ length: LAYERS[0] }, () => rand(-1, 1)),
-        y: Array.from({ length: LAYERS[L - 1] }, () => rand(-0.8, 0.8)),
-      }));
-      runStartLoss = datasetLoss();
-      if (runStartLoss > LOSS_END * 5) break; // make sure there is something to learn
-    }
+    const names = Object.keys(PATTERNS).filter((p) => p !== pattern);
+    pattern = names[Math.floor(Math.random() * names.length)];
+    initWeights();
+    data = makeData(TRAIN_N);
+    test = makeData(TEST_N);
+    runStartLoss = datasetLoss();
     cycles = 0;
     resetPending = false;
-    startRun("new data");
+    reachedTarget = false;
+    startRun(`${pattern} data`);
   }
 
+  // Xavier/Glorot-style uniform initialisation; biases start at 0.
   function initWeights() {
     W = [];
     B = [];
     for (let l = 0; l < L - 1; l++) {
-      const scale = 1.8 / Math.sqrt(LAYERS[l]);
-      W.push(Array.from({ length: LAYERS[l + 1] }, () => Array.from({ length: LAYERS[l] }, () => rand(-1, 1) * scale)));
-      B.push(Array.from({ length: LAYERS[l + 1] }, () => rand(-0.2, 0.2)));
+      const a = Math.sqrt(3 / LAYERS[l]);
+      W.push(Array.from({ length: LAYERS[l + 1] }, () => Array.from({ length: LAYERS[l] }, () => rand(-a, a))));
+      B.push(Array(LAYERS[l + 1]).fill(0));
     }
   }
 
-  // Restart training with fresh weights on the same data (a new run, from the top).
+  // Restart training with fresh weights on the same data. The charts keep their history.
   function restartTraining(reason: string) {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      initWeights();
-      runStartLoss = datasetLoss();
-      if (runStartLoss > LOSS_END * 5) break;
-    }
+    initWeights();
+    runStartLoss = datasetLoss();
     cycles = 0;
     resetPending = false;
-    // Keep the charts and counters going; just mark where training restarted.
+    reachedTarget = false;
     restarts.push(steps);
-    lossNow = runStartLoss;
-    lossHist.push({ step: steps, loss: lossNow });
+    record();
     logEvent(`Restart · ${reason}`);
     startCycle();
     phase = "forward";
     phaseStart = performance.now();
+    emitBoundary();
   }
 
   // The visitor dragged the arrow to a new spot on the map: that is a new starting point
@@ -181,68 +288,124 @@
     emitStats();
   });
 
-  function fwd(x: number[]) {
+  // The visitor changed the dropout rate in the About section: retrain from the top.
+  window.addEventListener("nn:set-dropout", (e) => {
+    const p = (e as CustomEvent<{ p: number }>).detail.p;
+    if (p === dropout) return;
+    dropout = p;
+    restartTraining(p ? `dropout ${p}` : "dropout off");
+    emit("nn:toggle", 0);
+    emitStats();
+  });
+
+  // Forward pass. With drop = true (training steps) hidden neurons are randomly dropped.
+  function fwd(x: number[], drop = false) {
     const a = [x.map((v, i) => (on[0][i] ? v : 0))];
+    lastU = [a[0]];
+    lastM = [a[0].map(() => 1)];
     for (let l = 0; l < L - 1; l++) {
       const prev = a[l];
-      a.push(
-        W[l].map((row, j) => (on[l + 1][j] ? Math.tanh(row.reduce((s, w, i) => s + w * prev[i], B[l][j])) : 0)),
-      );
+      const out = l + 1 === L - 1;
+      const z = W[l].map((row, j) => row.reduce((s, w, i) => s + w * prev[i], B[l][j]));
+      let u: number[];
+      if (out) {
+        // softmax: probabilities over the classes
+        const m = Math.max(...z);
+        const e = z.map((v) => Math.exp(v - m));
+        const sum = e.reduce((s, v) => s + v, 0);
+        u = e.map((v) => v / sum);
+      } else {
+        u = z.map((v, j) => (on[l + 1][j] ? Math.tanh(v) : 0));
+      }
+      const m = u.map(() => (drop && !out && dropout > 0 ? (Math.random() < dropout ? 0 : 1 / (1 - dropout)) : 1));
+      lastU.push(u);
+      lastM.push(m);
+      a.push(u.map((v, j) => v * m[j]));
     }
     return a;
   }
 
+  // Backpropagation for the forward pass that was just run (uses its activations and mask).
+  // Sigmoid output + cross-entropy: the output error is simply prediction − label.
   function grads(a: number[][], y: number[]) {
+    const U = lastU;
+    const M = lastM;
     const d: number[][] = new Array(L);
-    d[L - 1] = a[L - 1].map((v, j) => (v - y[j]) * (1 - v * v));
+    d[L - 1] = a[L - 1].map((p, j) => p - y[j]);
     for (let l = L - 2; l >= 0; l--) {
-      d[l] = a[l].map((v, i) =>
-        on[l][i] ? W[l].reduce((s, row, j) => s + row[i] * d[l + 1][j], 0) * (1 - v * v) : 0,
+      d[l] = U[l].map((v, i) =>
+        on[l][i] ? W[l].reduce((s, row, j) => s + row[i] * d[l + 1][j], 0) * (1 - v * v) * M[l][i] : 0,
       );
     }
     return d;
   }
 
-  function apply(a: number[][], d: number[][]) {
-    for (let l = 0; l < L - 1; l++) {
-      for (let j = 0; j < W[l].length; j++) {
-        for (let i = 0; i < W[l][j].length; i++) W[l][j][i] -= LR * d[l + 1][j] * a[l][i];
-        B[l][j] -= LR * d[l + 1][j];
+  // One mini-batch SGD step. The first sample of the step shown in the animation is captured.
+  function trainStep(show: boolean) {
+    const gW = W.map((layer) => layer.map((row) => row.map(() => 0)));
+    const gB = B.map((b) => b.map(() => 0));
+    for (let k = 0; k < BATCH; k++) {
+      const s = data[Math.floor(Math.random() * data.length)];
+      const a = fwd(s.x, true);
+      const d = grads(a, s.y);
+      if (show && k === 0) {
+        acts = a;
+        deltas = d;
+        dropMask = lastM.map((m) => [...m]);
+        droppedNow = dropMask.reduce(
+          (n, m, l) => n + (l > 0 && l < L - 1 ? m.filter((v, i) => v === 0 && on[l][i]).length : 0),
+          0,
+        );
+        gradW = W.map((layer, l) => layer.map((row, j) => row.map((_, i) => d[l + 1][j] * a[l][i])));
       }
+      for (let l = 0; l < L - 1; l++)
+        for (let j = 0; j < W[l].length; j++) {
+          for (let i = 0; i < W[l][j].length; i++) gW[l][j][i] += d[l + 1][j] * a[l][i];
+          gB[l][j] += d[l + 1][j];
+        }
     }
+    for (let l = 0; l < L - 1; l++)
+      for (let j = 0; j < W[l].length; j++) {
+        for (let i = 0; i < W[l][j].length; i++) W[l][j][i] -= (LR * gW[l][j][i]) / BATCH;
+        B[l][j] -= (LR * gB[l][j]) / BATCH;
+      }
   }
 
-  function sampleLoss(s: Sample) {
-    return 0.5 * fwd(s.x)[L - 1].reduce((sum, v, j) => sum + (v - s.y[j]) ** 2, 0);
+  // Cross-entropy loss and accuracy (predicted class = the most probable one).
+  function evalSet(set: Sample[]) {
+    let loss = 0;
+    let correct = 0;
+    for (const s of set) {
+      const p = fwd(s.x)[L - 1];
+      const c = classOf(s);
+      loss -= Math.log(Math.max(p[c], 1e-7));
+      if (p.indexOf(Math.max(...p)) === c) correct++;
+    }
+    return { loss: loss / set.length, acc: correct / set.length };
   }
-  function datasetLoss() {
-    return data.reduce((sum, s) => sum + sampleLoss(s), 0) / data.length;
+  const datasetLoss = () => evalSet(data).loss;
+  function evaluate() {
+    const tr = evalSet(data);
+    const te = evalSet(test);
+    lossNow = tr.loss;
+    trainAcc = tr.acc;
+    testNow = te.loss;
+    testAcc = te.acc;
   }
   function progressFrom(loss: number) {
     if (loss >= runStartLoss) return 0;
     return clamp01(Math.log(runStartLoss / loss) / Math.log(runStartLoss / LOSS_END));
   }
-  const progress = () => progressFrom(datasetLoss());
 
   function startCycle() {
     if (resetPending) {
       init(LAYERS);
       emit("nn:reset", 0);
       emitStats();
+      emitBoundary();
     }
-    // The sample the animation shows: real forward pass, gradients and update.
-    const s = data[sampleIdx++ % data.length];
-    acts = fwd(s.x);
-    deltas = grads(acts, s.y);
-    gradW = W.map((layer, l) => layer.map((row, j) => row.map((_, i) => deltas[l + 1][j] * acts[l][i])));
     oldW = W.map((layer) => layer.map((row) => [...row]));
-    apply(acts, deltas);
-    // More training steps between snapshots.
-    for (let k = 1; k < STEPS_PER_CYCLE; k++) {
-      const t = data[sampleIdx++ % data.length];
-      const a = fwd(t.x);
-      apply(a, grads(a, t.y));
-    }
+    for (let k = 0; k < STEPS_PER_CYCLE; k++) trainStep(k === 0);
     steps += STEPS_PER_CYCLE;
     let g2 = 0;
     let d2 = 0;
@@ -271,9 +434,10 @@
   let pos: { x: number; y: number }[][] = [];
 
   function layersFor(width: number) {
-    if (width < 640) return [4, 8, 10, 8, 3];
-    if (width < 1024) return [5, 10, 13, 13, 10, 4];
-    return [6, 12, 16, 18, 16, 12, 4];
+    // 2 inputs (x, y) → hidden layers → 3 outputs (probability of each class)
+    if (width < 640) return [2, 8, 10, 8, 3];
+    if (width < 1024) return [2, 10, 13, 13, 10, 3];
+    return [2, 12, 16, 18, 16, 12, 3];
   }
 
   function layout() {
@@ -293,6 +457,7 @@
       phaseStart = performance.now();
       emit("nn:reset", 0);
       emitStats();
+      emitBoundary();
     }
 
     const wide = cw >= 1024;
@@ -326,18 +491,19 @@
     else if (phase === "backward") {
       phase = "update";
       cycles++;
-      lossNow = datasetLoss();
-      lossHist.push({ step: steps, loss: lossNow });
+      record();
       const p = progressFrom(lossNow);
-      if (p >= 1) {
+      if (p >= 1 && !reachedTarget) {
+        reachedTarget = true;
+        logEvent(`Target reached · ${steps} steps`);
+      }
+      if (cycles >= MAX_CYCLES) {
         resetPending = true;
-        logEvent(`Converged · ${steps} steps`);
-      } else if (cycles >= MAX_CYCLES) {
-        resetPending = true;
-        logEvent(`Stopped · ${steps} steps`);
+        logEvent(`Run ${runNumber} done · test accuracy ${Math.round(testAcc * 100)}%`);
       }
       emit("nn:backprop", p);
       emitStats();
+      emitBoundary();
     } else {
       startCycle();
       phase = "forward";
@@ -416,6 +582,10 @@
     ctx.fill();
   }
 
+  // Was this hidden neuron dropped (dropout) in the training step being shown?
+  const isDropped = (l: number, n: number) =>
+    dropout > 0 && l > 0 && l < L - 1 && phase !== "update" && dropMask[l]?.[n] === 0;
+
   function circle(x: number, y: number, r: number) {
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -439,7 +609,7 @@
         for (let i = 0; i < LAYERS[l]; i++) {
           const a = pos[l][i];
           const b = pos[l + 1][j];
-          const live = on[l][i] && on[l + 1][j];
+          const live = on[l][i] && on[l + 1][j] && !isDropped(l, i) && !isDropped(l + 1, j);
           const w = dispWeight(l, j, i, kf);
           const m = Math.min(Math.abs(w), 1.5) / 1.5;
           ctx.strokeStyle = `rgba(${w >= 0 ? CYAN : VIOLET}, ${(0.04 + m * 0.16) * (live ? 1 : 0.15)})`;
@@ -469,7 +639,7 @@
       const p = ease(local);
       for (let j = 0; j < LAYERS[l + 1]; j++) {
         for (let i = 0; i < LAYERS[l]; i++) {
-          if (!on[l][i] || !on[l + 1][j]) continue;
+          if (!on[l][i] || !on[l + 1][j] || isDropped(l, i) || isDropped(l + 1, j)) continue;
           const a = pos[l][i];
           const b = pos[l + 1][j];
           let s: number;
@@ -520,6 +690,49 @@
           continue;
         }
 
+        if (isDropped(l, n)) {
+          // dropped by dropout for this training step: a faint dotted ghost (back next step)
+          ctx.fillStyle = "rgb(15, 23, 42)";
+          circle(p.x, p.y, R);
+          ctx.fill();
+          ctx.setLineDash([1.5, 3]);
+          ctx.strokeStyle = `rgba(${SLATE}, ${isHover ? 0.7 : 0.35})`;
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          continue;
+        }
+
+        // output neurons: one per class, filled in that class's colour by its probability
+        if (l === L - 1) {
+          const prob = acts[l][n];
+          const lit = phase !== "forward" || kf >= l;
+          ctx.fillStyle = "rgb(15, 23, 42)";
+          circle(p.x, p.y, R);
+          ctx.fill();
+          if (lit) {
+            ctx.fillStyle = `rgba(${CLASS_RGB[n]}, ${0.12 + 0.8 * prob})`;
+            ctx.fill();
+          }
+          ctx.strokeStyle = `rgba(${CLASS_RGB[n]}, 0.9)`;
+          ctx.lineWidth = 1.8;
+          ctx.stroke();
+          if (phase === "backward") {
+            const ring = Math.min(1, kf * 3) * (0.25 + (0.75 * Math.abs(deltas[l][n])) / maxDelta[l]);
+            ctx.strokeStyle = `rgba(${ORANGE}, ${ring * 0.9})`;
+            ctx.lineWidth = 1 + 2 * ring;
+            circle(p.x, p.y, R + 3.5);
+            ctx.stroke();
+          }
+          if (phase === "loss") {
+            const q = t / dur("loss");
+            ctx.strokeStyle = `rgba(${YELLOW}, ${0.7 * (1 - q)})`;
+            ctx.lineWidth = 1.6;
+            circle(p.x, p.y, R + 3 + q * 16);
+            ctx.stroke();
+          }
+          continue;
+        }
         const act = acts[l][n];
         let revealed = true;
         let flash = 0;

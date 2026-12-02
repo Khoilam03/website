@@ -1,0 +1,24 @@
+---
+// "Hide the … page" / "Show the … page" button. Hides a section's content to reveal the
+// live background behind it (see the toggle script in pages/index.astro).
+interface Props {
+  section: string; // matches data-bg / data-content in that section
+  name: string; // e.g. "about page"
+}
+const { section, name } = Astro.props;
+---
+
+<button
+  type="button"
+  data-hide-toggle={section}
+  data-hide={`Hide the ${name}`}
+  data-show={`Show the ${name}`}
+  aria-pressed="false"
+  class="inline-flex shrink-0 items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:text-accent"
+>
+  <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"></path>
+    <circle cx="12" cy="12" r="3"></circle>
+  </svg>
+  <span data-label>Hide the {name}</span>
+</button>

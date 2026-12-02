@@ -6,12 +6,16 @@ interface Props {
 const { title, light = false } = Astro.props;
 ---
 
-<h2
-  class:list={[
-    "mb-10 flex items-center gap-4 text-2xl font-semibold tracking-tight",
-    light ? "text-slate-900" : "text-white",
-  ]}
->
-  {title}
-  <span class:list={["h-px flex-1", light ? "bg-slate-600/50" : "bg-white/10"]}></span>
-</h2>
+<!-- Heading with a rule; anything passed in (e.g. a button) sits at the end of the row -->
+<div class="mb-10 flex items-center gap-4">
+  <h2
+    class:list={[
+      "flex flex-1 items-center gap-4 text-2xl font-semibold tracking-tight",
+      light ? "text-slate-900" : "text-white",
+    ]}
+  >
+    {title}
+    <span class:list={["h-px flex-1", light ? "bg-slate-600/50" : "bg-white/10"]}></span>
+  </h2>
+  <slot />
+</div>
