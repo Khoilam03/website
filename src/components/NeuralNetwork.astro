@@ -545,7 +545,7 @@
   function sliceLabels(): [string, string] {
     if (isWeightSlice(sliceKind))
       return sliceWeights.map((e, k) => `weight ${"ab"[k]} · layer ${e.l + 1}→${e.l + 2}`) as [string, string];
-    return ["random direction 1 · all weights", "random direction 2 · all weights"];
+    return ["filter-normalized random direction 1 · all weights", "filter-normalized random direction 2 · all weights"];
   }
   function emitLandscape(values: Float32Array, pos: { a: number; b: number }) {
     const eps = isWeightSlice(sliceKind) ? 0.05 : 0.01;

@@ -15,7 +15,7 @@
 <div id="loss-handle" aria-hidden="true" class="absolute left-0 top-0 z-[3] h-11 w-11 cursor-grab touch-none rounded-full"></div>
 
 <!-- What the two axes of this slice are -->
-<p data-ls-x class="pointer-events-none absolute bottom-3 left-1/2 z-[3] -translate-x-1/2 font-mono text-[11px] text-slate-400"></p>
+<p data-ls-x class="pointer-events-none absolute bottom-3 left-1/2 z-[3] -translate-x-1/2 whitespace-nowrap font-mono text-[9px] text-slate-400 sm:text-[11px]"></p>
 <p data-ls-y class="pointer-events-none absolute left-3 top-1/2 z-[3] origin-left -rotate-90 font-mono text-[11px] whitespace-nowrap text-slate-400"></p>
 
 <!-- Pick a slice -->
@@ -25,7 +25,7 @@
     [
       {
         kind: "blend",
-        label: "random directions",
+        label: "filter-normalized random",
         title: "Filter-normalized random directions (Li et al., 2018): each axis moves every weight by its own random amount",
       },
       { kind: "random-weights", label: "2 random weights", title: "Two single weights picked at random; all others frozen" },
