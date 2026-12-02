@@ -304,13 +304,17 @@
   }
 
   // slice picker
+  // Picking a kind shows that kind's slice (the same one as last time); only ↻ makes a new slice.
   document.querySelectorAll<HTMLButtonElement>("[data-ls-kind]").forEach((b) =>
-    b.addEventListener("click", () =>
-      window.dispatchEvent(new CustomEvent("loss:slice", { detail: { kind: b.dataset.lsKind } })),
-    ),
+    b.addEventListener("click", () => {
+      if (b.dataset.lsKind === land?.kind) return; // already showing this slice
+      window.dispatchEvent(new CustomEvent("loss:slice", { detail: { kind: b.dataset.lsKind } }));
+    }),
   );
   document.querySelector<HTMLButtonElement>("[data-ls-new]")!.addEventListener("click", () =>
-    window.dispatchEvent(new CustomEvent("loss:slice", { detail: { kind: land?.kind ?? "moving-weights" } })),
+    window.dispatchEvent(
+      new CustomEvent("loss:slice", { detail: { kind: land?.kind ?? "moving-weights", fresh: true } }),
+    ),
   );
 
   function resize() {

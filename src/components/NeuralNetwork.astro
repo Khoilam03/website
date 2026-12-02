@@ -387,11 +387,24 @@
       }
   }
 
-  function chooseSlice(kind: SliceKind) {
+  // Slices are remembered per kind, so going back to a kind shows the same slice again.
+  // Only "↻ new slice" (fresh = true) generates a new one.
+  const savedSlices: Partial<Record<SliceKind, { d1: Dir; d2: Dir; weights: typeof sliceWeights }>> = {};
+  const fitsModel = (d: Dir) =>
+    d.w.length === W.length && d.w.every((l, k) => l.length === W[k].length && l[0]?.length === W[k][0]?.length);
+  const liveEdge = (e: { l: number; j: number; i: number }) => on[e.l]?.[e.i] && on[e.l + 1]?.[e.j];
+
+  function chooseSlice(kind: SliceKind, fresh = false) {
     sliceKind = kind;
     anchorW = W.map((l) => l.map((r) => [...r]));
     anchorB = B.map((b) => [...b]);
-    if (isWeightSlice(kind)) {
+    const saved = savedSlices[kind];
+    if (!fresh && saved && fitsModel(saved.d1) && saved.weights.every(liveEdge)) {
+      // the same slice as before (same two weights / same two directions)
+      d1 = saved.d1;
+      d2 = saved.d2;
+      sliceWeights = saved.weights;
+    } else if (isWeightSlice(kind)) {
       // all live connections, scored by how much training has been moving them lately
       const edges: { l: number; j: number; i: number; move: number }[] = [];
       const haveMoves = moveAvg.length === W.length;
@@ -430,6 +443,7 @@
       d2 = randomDir();
       orthogonalize(d2, d1);
     }
+    savedSlices[kind] = { d1: d1!, d2: d2!, weights: sliceWeights };
     const R = kind === "random-weights" ? 2.5 : kind === "moving-weights" ? 1.2 : 0.6;
     view = { a0: -R, a1: R, b0: -R, b1: R };
     trail = [];
@@ -550,7 +564,10 @@
   }
 
   // The visitor picked a slice (or asked for a new one of the same kind).
-  window.addEventListener("loss:slice", (e) => chooseSlice((e as CustomEvent<{ kind: SliceKind }>).detail.kind));
+  window.addEventListener("loss:slice", (e) => {
+    const { kind, fresh } = (e as CustomEvent<{ kind: SliceKind; fresh?: boolean }>).detail;
+    chooseSlice(kind, !!fresh);
+  });
 
   // The visitor dragged the arrow to a spot on the map: move the weights there (within the
   // slice) and keep training from that point.
@@ -789,7 +806,7 @@
       emitStats();
       emitBoundary();
       // once there is real movement history, lock "2 most-moving" onto the actual fastest pair
-      if (sliceKind === "moving-weights" && cycles === 2) chooseSlice("moving-weights");
+      if (sliceKind === "moving-weights" && cycles === 2) chooseSlice("moving-weights", true);
       else startLandscape();
     } else {
       startCycle();
