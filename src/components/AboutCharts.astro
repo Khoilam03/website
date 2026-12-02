@@ -148,8 +148,7 @@ const INK = "rgb(148 163 184)"; // labels / axes
 
 <div aria-hidden="true" class="about-charts pointer-events-none absolute inset-0 overflow-hidden">
   <!-- A: residual distribution -->
-  <svg class="chart left-[2%] top-10" viewBox="-20 -40 340 236">
-    <text x="0" y="-22" class="title">Residual distribution</text>
+  <svg class="chart left-[6%] top-16" viewBox="-20 -40 340 236">
     <rect x={hx(rMu - rSd)} y="0" width={hx(rMu + rSd) - hx(rMu - rSd)} height={PH} fill={CYAN} opacity="0.07"></rect>
     {histBars.map((b) => <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="2" fill={CYAN} opacity="0.35" />)}
     <path d={curve} fill="none" stroke={VIOLET} stroke-width="2"></path>
@@ -165,8 +164,7 @@ const INK = "rgb(148 163 184)"; // labels / axes
   </svg>
 
   <!-- B: predicted vs actual -->
-  <svg class="chart right-[2%] top-10" viewBox="-60 -40 340 236">
-    <text x="0" y="-22" class="title">Predicted vs. actual</text>
+  <svg class="chart right-[6%] top-16" viewBox="-60 -40 340 236">
     <line x1="0" y1={PH} x2={PH} y2="0" stroke={INK} stroke-dasharray="4 4" opacity="0.5"></line>
     {pts.map((p) => <line x1={bx(p.actual)} x2={bx(p.actual)} y1={by(p.actual)} y2={by(p.pred)} stroke={VIOLET} stroke-width="1.2" opacity="0.55" />)}
     {pts.map((p) => <circle cx={bx(p.actual)} cy={by(p.pred)} r="3" fill={CYAN} opacity="0.75" />)}
@@ -177,8 +175,7 @@ const INK = "rgb(148 163 184)"; // labels / axes
   </svg>
 
   <!-- E: train vs validation loss -->
-  <svg class="chart hidden right-[2%] top-[38%] xl:block" viewBox="-20 -34 360 230">
-    <text x="0" y="-22" class="title">Train vs. validation loss</text>
+  <svg class="chart hidden left-1/2 top-[36%] -translate-x-1/2 xl:block" viewBox="-20 -34 360 230">
     <line x1={ex(best)} x2={ex(best)} y1="0" y2={PH} stroke={INK} stroke-dasharray="3 4" opacity="0.5"></line>
     <path d={pathOf(train.map((v, e) => [ex(e), ey(v)]))} fill="none" stroke={CYAN} stroke-width="2"></path>
     <path d={pathOf(val.map((v, e) => [ex(e), ey(v)]))} fill="none" stroke={VIOLET} stroke-width="2"></path>
@@ -189,8 +186,7 @@ const INK = "rgb(148 163 184)"; // labels / axes
   </svg>
 
   <!-- C: box plots -->
-  <svg class="chart hidden bottom-10 left-[2%] md:block" viewBox="-20 -40 340 236">
-    <text x="0" y="-22" class="title">Feature spread by segment</text>
+  <svg class="chart hidden bottom-12 left-[10%] md:block" viewBox="-20 -40 340 236">
     {
       segments.map((s, i) => {
         const cx = slot * i + slot / 2;
@@ -213,8 +209,7 @@ const INK = "rgb(148 163 184)"; // labels / axes
   </svg>
 
   <!-- D: regression + 95% CI -->
-  <svg class="chart hidden bottom-10 right-[2%] md:block" viewBox="-20 -40 340 236">
-    <text x="0" y="-22" class="title">Linear fit ± 95% CI</text>
+  <svg class="chart hidden bottom-12 right-[10%] md:block" viewBox="-20 -40 340 236">
     <path d={band} fill={CYAN} opacity="0.13"></path>
     {xs.map((x, i) => <circle cx={dx(x)} cy={dy(ys[i])} r="3" fill={INK} opacity="0.55" />)}
     <line x1={dx(0)} y1={dy(b0)} x2={dx(1)} y2={dy(b0 + b1)} stroke={CYAN} stroke-width="2"></line>
@@ -227,11 +222,11 @@ const INK = "rgb(148 163 184)"; // labels / axes
 <style>
   .about-charts {
     /* faint enough to read as texture behind the text */
-    opacity: 0.3;
+    opacity: 0.4;
   }
   .chart {
     position: absolute;
-    width: 400px;
+    width: 480px;
     height: auto;
     overflow: visible;
   }

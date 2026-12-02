@@ -13,7 +13,7 @@ const { index, title, light = false } = Astro.props;
     light ? "text-slate-900" : "text-white",
   ]}
 >
-  <span class:list={["font-mono text-base font-normal", light ? "text-cyan-700" : "text-accent"]}>{index}.</span>
+  <span class:list={["font-mono text-base font-normal", light ? "text-cyan-900" : "text-accent"]}>{index}.</span>
   {title}
-  <span class:list={["h-px flex-1", light ? "bg-slate-400/60" : "bg-white/10"]}></span>
+  <span class:list={["h-px flex-1", light ? "bg-slate-600/50" : "bg-white/10"]}></span>
 </h2>

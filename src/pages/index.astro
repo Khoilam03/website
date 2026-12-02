@@ -24,8 +24,8 @@ const year = new Date().getFullYear();
       >
       </div>
 
-      <div class="relative z-[2] mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-center px-6 py-20">
-        <div class="max-w-xl">
+      <div class="pointer-events-none relative z-[2] mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-center px-6 py-20">
+        <div data-hero-text class="max-w-xl *:pointer-events-auto *:w-fit">
           {
             site.availableForWork && (
               <p class="mb-6 inline-flex w-fit items-center gap-2 rounded-full border border-accent/30 bg-accent-soft px-3 py-1 text-xs font-medium text-accent">
@@ -81,19 +81,19 @@ const year = new Date().getFullYear();
       <div class="reveal relative mx-auto max-w-5xl px-6">
         <SectionHeading index="01" title="About" />
         <div class="grid gap-12 md:grid-cols-[3fr_2fr]">
-          <div class="space-y-4 text-lg leading-relaxed text-slate-300">
+          <div class="space-y-4 text-lg font-semibold leading-relaxed text-slate-50 [text-shadow:0_1px_10px_rgb(15_23_42_/_0.95)]">
             {site.about.map((p) => <p>{p}</p>)}
           </div>
           <div class="space-y-8">
             <div>
-              <h3 class="mb-4 text-sm font-semibold uppercase tracking-widest text-slate-500">Education</h3>
+              <h3 class="mb-4 text-sm font-bold uppercase tracking-widest text-slate-200">Education</h3>
               <ul class="space-y-4">
                 {
                   site.education.map((e) => (
                     <li class="rounded-xl border border-white/10 bg-slate-900/80 p-4 backdrop-blur-sm">
                       <p class="font-semibold text-white">{e.school}</p>
-                      <p class="text-sm text-slate-300">{e.degree}</p>
-                      <p class="mt-1 font-mono text-xs text-slate-500">
+                      <p class="text-sm font-medium text-slate-200">{e.degree}</p>
+                      <p class="mt-1 font-mono text-xs text-slate-400">
                         {e.period}
                         {e.note && <span class="text-accent"> · {e.note}</span>}
                       </p>
@@ -105,8 +105,8 @@ const year = new Date().getFullYear();
             {
               site.certifications.length > 0 && (
                 <div>
-                  <h3 class="mb-3 text-sm font-semibold uppercase tracking-widest text-slate-500">Certifications</h3>
-                  <ul class="space-y-2 text-sm text-slate-300">
+                  <h3 class="mb-3 text-sm font-bold uppercase tracking-widest text-slate-200">Certifications</h3>
+                  <ul class="space-y-2 text-sm font-semibold text-slate-100">
                     {site.certifications.map((c) => <li>{c}</li>)}
                   </ul>
                 </div>
@@ -119,10 +119,10 @@ const year = new Date().getFullYear();
           {
             site.skills.map((g) => (
               <div>
-                <h3 class="mb-3 text-sm font-semibold uppercase tracking-widest text-slate-500">{g.group}</h3>
+                <h3 class="mb-3 text-sm font-bold uppercase tracking-widest text-slate-200">{g.group}</h3>
                 <ul class="flex flex-wrap gap-2">
                   {g.items.map((s) => (
-                    <li class="rounded-md border border-white/10 bg-slate-900/80 px-3 py-1.5 text-sm text-slate-300">{s}</li>
+                    <li class="rounded-md border border-white/10 bg-slate-900/80 px-3 py-1.5 text-sm font-semibold text-slate-100">{s}</li>
                   ))}
                 </ul>
               </div>
@@ -185,7 +185,7 @@ const year = new Date().getFullYear();
     </section>
 
     <!-- ── Projects: light section so the cards stand out ── -->
-    <section id="projects" class="bg-slate-300 py-28 text-slate-600">
+    <section id="projects" class="bg-slate-400 py-28 text-slate-600">
       <div class="reveal mx-auto max-w-5xl px-6">
         <SectionHeading index="03" title="Projects" light />
         <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">

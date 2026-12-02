@@ -1,21 +1,26 @@
 ---
-// Topographic "loss landscape" drawn behind the hero.
-// Every time the network finishes a backpropagation step ("nn:backprop" event),
-// the terrain morphs into a new landscape and the θ marker takes a gradient-descent
-// step downhill, leaving a trail.
+// Topographic "loss landscape" behind the hero, driven by the neural network's real training:
+//   • one landscape per training run, with a slight wobble each step (mini-batch noise)
+//   • the arrow sits on a downhill path; how far along it is comes from the network's real loss,
+//     so it reaches the valley when the network finishes training
+//   • switching a neuron on/off changes the model, so the landscape reshapes and the arrow moves
+//     to where the new loss puts it (usually back uphill), then descends again
+//   • a new landscape appears only when a new training run starts
 ---
 
-<canvas id="loss-map" aria-hidden="true" class="absolute inset-0 h-full w-full"></canvas>
-<!-- The θ marker gets its own layer above the hero's dark text gradient so it stays bright -->
+<canvas id="loss-map" aria-hidden="true" class="pointer-events-none absolute inset-0 h-full w-full"></canvas>
+<!-- The arrow gets its own layer above the hero's dark text gradient so it stays bright -->
 <canvas id="loss-marker" aria-hidden="true" class="pointer-events-none absolute inset-0 z-[1] h-full w-full"></canvas>
+<!-- Invisible grab handle that follows the arrow: drag it anywhere to choose where training starts -->
+<div id="loss-handle" aria-hidden="true" class="absolute left-0 top-0 z-[3] h-11 w-11 cursor-grab touch-none rounded-full"></div>
 
 <script>
   type Bump = { x: number; y: number; s: number; a: number };
+  type Pt = { x: number; y: number };
 
   const CYAN = [56, 209, 230];
   const VIOLET = [167, 139, 250];
   const ORANGE = "251, 146, 60";
-  const MORPH = 1600;
   const STEP = 14; // contour grid resolution (px)
   const LEVELS = 14;
 
@@ -28,7 +33,6 @@
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
-
   const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
 
   let W = 0;
@@ -36,6 +40,7 @@
   let dpr = 1;
   let visible = true;
 
+  // ── Landscape ────────────────────────────────────────────
   function makeLandscape(): Bump[] {
     const bumps: Bump[] = [];
     for (let i = 0; i < 7; i++) bumps.push({ x: rand(0, 1), y: rand(0, 1), s: rand(0.08, 0.2), a: rand(-1, 1) });
@@ -44,16 +49,36 @@
     return bumps;
   }
 
-  let from = makeLandscape();
-  let to = from;
-  let current = from;
-  let morphStart = -1;
+  // Small random change to the same landscape (amt ≈ 0.006 wobble, ≈ 0.06 reshape)
+  function perturb(bs: Bump[], amt: number, rng: () => number = Math.random): Bump[] {
+    const r = (a: number, b: number) => a + rng() * (b - a);
+    return bs.map((b) => ({
+      x: b.x + r(-amt, amt),
+      y: b.y + r(-amt, amt),
+      s: Math.max(0.06, b.s * (1 + r(-amt, amt) * 2)),
+      a: b.a * (1 + r(-amt, amt) * 4),
+    }));
+  }
 
-  // θ marker doing gradient descent
-  let ball = { x: 0, y: 0 };
-  let path: { x: number; y: number }[] = [];
-  let trail: { x: number; y: number }[] = [];
-  let lastTrailIdx = 0;
+  // Deterministic random numbers from a string, so each on/off combination of neurons
+  // always produces the same landscape.
+  function seeded(key: string) {
+    let h = 2166136261;
+    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
+    return () => {
+      h = (h + 0x6d2b79f5) | 0;
+      let t = Math.imul(h ^ (h >>> 15), 1 | h);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // The landscape for a given architecture: the run's base terrain, reshaped by which
+  // neurons are switched off. All neurons on = the base terrain itself.
+  function landscapeFor(base: Bump[], mask: string): Bump[] {
+    if (!mask.includes("0")) return base;
+    return perturb(base, 0.06, seeded(mask));
+  }
 
   function field(bs: Bump[], px: number, py: number) {
     const u = Math.min(W, H) || 1;
@@ -75,7 +100,7 @@
     }));
   }
 
-  // Marching-squares contour lines into the offscreen canvas.
+  // ── Contours (marching squares) into the offscreen canvas ──
   // Edges: 0 top, 1 right, 2 bottom, 3 left. Corners bits: 8 tl, 4 tr, 2 br, 1 bl.
   const CASES: number[][][] = [
     [], [[3, 2]], [[2, 1]], [[3, 1]], [[0, 1]], [[0, 1], [3, 2]], [[0, 2]], [[3, 0]],
@@ -133,54 +158,213 @@
     }
   }
 
-  // Gradient descent on the (new) landscape from the marker's current position.
-  function descend(bs: Bump[]) {
-    const pts = [{ ...ball }];
-    let { x, y } = ball;
-    const h = 1;
-    for (let i = 0; i < 45; i++) {
-      const gx = (field(bs, x + h, y) - field(bs, x - h, y)) / (2 * h);
-      const gy = (field(bs, x, y + h) - field(bs, x, y - h)) / (2 * h);
-      let dx = -gx * 500;
-      let dy = -gy * 500;
+  // ── Gradient-descent path ────────────────────────────────
+  function descentPath(bs: Bump[], s: Pt): Pt[] {
+    const pts: Pt[] = [{ ...s }];
+    let { x, y } = s;
+    for (let i = 0; i < 700; i++) {
+      const gx = (field(bs, x + 1, y) - field(bs, x - 1, y)) / 2;
+      const gy = (field(bs, x, y + 1) - field(bs, x, y - 1)) / 2;
+      let dx = -gx * 400;
+      let dy = -gy * 400;
       const len = Math.hypot(dx, dy);
-      if (len < 0.15) break;
-      if (len > 6) {
-        dx = (dx / len) * 6;
-        dy = (dy / len) * 6;
+      if (len < 0.1) break; // reached a valley
+      if (len > 3) {
+        dx = (dx / len) * 3;
+        dy = (dy / len) * 3;
       }
-      const nx = Math.max(20, Math.min(W - 20, x + dx));
-      const ny = Math.max(20, Math.min(H - 20, y + dy));
-      x = nx;
-      y = ny;
+      x = Math.max(16, Math.min(W - 16, x + dx));
+      y = Math.max(16, Math.min(H - 16, y + dy));
       pts.push({ x, y });
     }
     return pts;
   }
 
-  function resize() {
-    const rect = canvas.getBoundingClientRect();
-    const oldW = W;
-    const oldH = H;
-    dpr = Math.min(window.devicePixelRatio || 1, 2);
-    W = rect.width;
-    H = rect.height;
-    for (const c of [canvas, marker, off]) {
-      c.width = W * dpr;
-      c.height = H * dpr;
+  // The hero text block (relative to the canvas), so the arrow can stay out from behind it.
+  function textBox() {
+    const el = document.querySelector("[data-hero-text]");
+    if (!el) return null;
+    const c = canvas.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const m = 30;
+    return { l: r.left - c.left - m, r: r.right - c.left + m, t: r.top - c.top - m, b: r.bottom - c.top + m };
+  }
+
+  // Pick a starting point high on the landscape with a long way down, away from the text.
+  function chooseStart(bs: Bump[]): Pt {
+    let best: Pt = { x: 0.75, y: 0.5 };
+    let bestScore = -Infinity;
+    const box = textBox();
+    const inBox = (p: Pt) => !!box && p.x > box.l && p.x < box.r && p.y > box.t && p.y < box.b;
+    for (let i = 0; i < 40; i++) {
+      const s = { x: rand(0.08, 0.92), y: rand(0.1, 0.9) };
+      const px = { x: s.x * W, y: s.y * H };
+      if (inBox(px)) continue;
+      const p = descentPath(bs, px);
+      const end = p[p.length - 1];
+      const drop = field(bs, px.x, px.y) - field(bs, end.x, end.y);
+      const hidden = p.filter(inBox).length / p.length;
+      const score = drop + Math.min(p.length, 250) / 500 - hidden * 3;
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
     }
-    if (oldW && oldH) {
-      const sx = W / oldW;
-      const sy = H / oldH;
-      const scale = (p: { x: number; y: number }) => ({ x: p.x * sx, y: p.y * sy });
-      ball = scale(ball);
-      trail = trail.map(scale);
-      path = path.map(scale);
+    return best;
+  }
+
+  // ── State ────────────────────────────────────────────────
+  let base = makeLandscape(); // this training run's terrain (all neurons on)
+  let mask = ""; // which neurons are on, e.g. "111111|1101…"
+  let truth = base; // the real landscape for the current architecture
+  let from = truth;
+  let to = truth; // what is being displayed (truth + momentary mini-batch noise)
+  let current = truth;
+  let morphStart = -1;
+  let morphDur = 1600;
+
+  let start: Pt = { x: 0.5, y: 0.5 }; // normalised, so it survives resizes
+  let path: Pt[] = [];
+  let progress = 0; // target, from the network's real loss
+  let shown = 0; // animated towards `progress`
+  let heading = 0;
+
+  const startPx = () => ({ x: start.x * W, y: start.y * H });
+
+  let heights: number[] = []; // landscape height at each path point (decreasing)
+
+  function computePath() {
+    path = descentPath(truth, startPx());
+    heights = path.map((p) => field(truth, p.x, p.y));
+  }
+
+  // Where along the path the arrow sits for a given training progress. The arrow's HEIGHT
+  // follows the real loss: shedding 40% of the loss puts it 40% of the way down in height.
+  function indexAt(p: number): number {
+    const n = path.length;
+    if (n < 2) return 0;
+    const pc = Math.max(0, Math.min(1, p));
+    const h0 = heights[0];
+    const h1 = heights[n - 1];
+    if (h0 - h1 < 1e-9) return pc * (n - 1);
+    const target = h0 - pc * (h0 - h1);
+    for (let i = 0; i < n - 1; i++) {
+      if (heights[i + 1] <= target) {
+        const d = heights[i] - heights[i + 1];
+        return i + (d > 1e-12 ? Math.min(1, (heights[i] - target) / d) : 0);
+      }
+    }
+    return n - 1;
+  }
+
+  function pointAt(p: number): Pt {
+    if (!path.length) return startPx();
+    const f = indexAt(p);
+    const i = Math.floor(f);
+    const a = path[i];
+    const b = path[Math.min(i + 1, path.length - 1)];
+    return { x: a.x + (b.x - a.x) * (f - i), y: a.y + (b.y - a.y) * (f - i) };
+  }
+
+  function morphTo(next: Bump[], ms: number) {
+    from = current;
+    to = next;
+    if (reduceMotion) {
+      current = to;
+      morphStart = -1;
+      renderContours(current);
     } else {
-      ball = { x: W * rand(0.05, 0.95), y: H * rand(0.08, 0.92) };
+      morphDur = ms;
+      morphStart = performance.now();
     }
-    renderContours(current);
+  }
+
+  // The arrow's downhill path is always computed on the real landscape, not the noisy one.
+  function setTruth(next: Bump[]) {
+    truth = next;
+    computePath();
+  }
+
+  type NNDetail = { progress: number; mask: string };
+
+  // New training run: new terrain, new starting point at the top.
+  window.addEventListener("nn:reset", (e) => {
+    const d = (e as CustomEvent<NNDetail>).detail;
+    mask = d.mask ?? "";
+    base = makeLandscape();
+    const t = landscapeFor(base, mask);
+    start = chooseStart(t);
+    setTruth(t);
+    progress = 0;
+    shown = 0;
+    morphTo(truth, 1600);
+  });
+  // One training cycle: same landscape, momentary mini-batch noise around it (never drifts).
+  window.addEventListener("nn:backprop", (e) => {
+    progress = (e as CustomEvent<NNDetail>).detail.progress;
+    morphTo(perturb(truth, 0.006), 700);
+  });
+  // A neuron switched on/off: the architecture changed, so the landscape changes.
+  // Switching it back restores exactly the same landscape (same architecture).
+  window.addEventListener("nn:toggle", (e) => {
+    const d = (e as CustomEvent<NNDetail>).detail;
+    mask = d.mask ?? "";
+    progress = d.progress;
+    setTruth(landscapeFor(base, mask));
+    morphTo(truth, 1200);
+  });
+
+  // ── Dragging the arrow ───────────────────────────────────
+  // Dropping the arrow somewhere = starting training from that point (new initial weights).
+  // The network re-initialises on "map:drop" and the arrow descends as the real loss falls.
+  const handle = document.getElementById("loss-handle") as HTMLDivElement;
+  let dragging = false;
+  let handleHover = false;
+  let dragPos: Pt = { x: 0, y: 0 };
+
+  const toLocal = (e: PointerEvent): Pt => {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: Math.max(16, Math.min(W - 16, e.clientX - r.left)),
+      y: Math.max(16, Math.min(H - 16, e.clientY - r.top)),
+    };
+  };
+
+  handle.addEventListener("pointerenter", () => (handleHover = true));
+  handle.addEventListener("pointerleave", () => (handleHover = false));
+  handle.addEventListener("pointerdown", (e) => {
+    dragging = true;
+    dragPos = toLocal(e);
+    handle.setPointerCapture(e.pointerId);
+    handle.style.cursor = "grabbing";
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!dragging) return;
+    dragPos = toLocal(e);
+    if (reduceMotion) composite();
+  });
+  const endDrag = (e: PointerEvent) => {
+    if (!dragging) return;
+    dragging = false;
+    handle.style.cursor = "";
+    dragPos = toLocal(e);
+    start = { x: dragPos.x / W, y: dragPos.y / H };
+    computePath();
+    progress = 0;
+    shown = 0;
+    window.dispatchEvent(new CustomEvent("map:drop"));
     composite();
+  };
+  handle.addEventListener("pointerup", endDrag);
+  handle.addEventListener("pointercancel", endDrag);
+
+  // ── Drawing ──────────────────────────────────────────────
+  function downhillAngle(bs: Bump[], x: number, y: number) {
+    const gx = field(bs, x + 1, y) - field(bs, x - 1, y);
+    const gy = field(bs, x, y + 1) - field(bs, x, y - 1);
+    if (Math.hypot(gx, gy) < 1e-7) return heading; // flat: keep pointing the same way
+    return Math.atan2(-gy, -gx);
   }
 
   function composite() {
@@ -188,43 +372,53 @@
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(off, 0, 0);
 
-    // Marker layer (above the text gradient)
     mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     mctx.clearRect(0, 0, W, H);
+    const pos = dragging ? dragPos : pointAt(shown);
 
-    // trail
-    if (trail.length > 1) {
+    // Keep the invisible grab handle on the arrow (but don't let it block the hero text).
+    handle.style.transform = `translate(${pos.x - 22}px, ${pos.y - 22}px)`;
+    if (!dragging) {
+      const box = textBox();
+      const overText = !!box && pos.x > box.l && pos.x < box.r && pos.y > box.t && pos.y < box.b;
+      handle.style.pointerEvents = overText ? "none" : "auto";
+    }
+
+    // trail: the path travelled so far
+    const upto = dragging ? 0 : Math.floor(indexAt(shown));
+    if (upto > 0) {
       mctx.lineWidth = 2;
       mctx.lineCap = "round";
-      for (let i = 1; i < trail.length; i++) {
-        mctx.strokeStyle = `rgba(${ORANGE}, ${(i / trail.length) * 0.8})`;
+      for (let i = 1; i <= upto; i++) {
+        mctx.strokeStyle = `rgba(${ORANGE}, ${0.15 + (i / upto) * 0.65})`;
         mctx.beginPath();
-        mctx.moveTo(trail[i - 1].x, trail[i - 1].y);
-        mctx.lineTo(trail[i].x, trail[i].y);
+        mctx.moveTo(path[i - 1].x, path[i - 1].y);
+        mctx.lineTo(path[i].x, path[i].y);
         mctx.stroke();
       }
     }
-    // Arrow pointing downhill (direction of the negative gradient), turning smoothly.
-    const target = downhillAngle(current, ball.x, ball.y);
+
+    // arrow pointing downhill, turning smoothly
+    const target = downhillAngle(current, pos.x, pos.y);
     let diff = target - heading;
-    diff = Math.atan2(Math.sin(diff), Math.cos(diff)); // shortest rotation
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
     heading += diff * 0.12;
 
     const pulse = (Math.sin(performance.now() / 400) + 1) / 2;
-    const halo = mctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, 18);
-    halo.addColorStop(0, `rgba(${ORANGE}, ${0.28 + pulse * 0.17})`);
+    const haloR = dragging || handleHover ? 28 : 18;
+    const halo = mctx.createRadialGradient(pos.x, pos.y, 0, pos.x, pos.y, haloR);
+    halo.addColorStop(0, `rgba(${ORANGE}, ${dragging || handleHover ? 0.5 : 0.28 + pulse * 0.17})`);
     halo.addColorStop(1, `rgba(${ORANGE}, 0)`);
     mctx.fillStyle = halo;
     mctx.beginPath();
-    mctx.arc(ball.x, ball.y, 18, 0, Math.PI * 2);
+    mctx.arc(pos.x, pos.y, haloR, 0, Math.PI * 2);
     mctx.fill();
 
     mctx.save();
-    mctx.translate(ball.x, ball.y);
+    mctx.translate(pos.x, pos.y);
     mctx.rotate(heading);
     mctx.shadowColor = `rgba(${ORANGE}, 1)`;
     mctx.shadowBlur = 10;
-    // shaft
     mctx.strokeStyle = `rgb(${ORANGE})`;
     mctx.lineWidth = 2;
     mctx.lineCap = "round";
@@ -232,7 +426,6 @@
     mctx.moveTo(-10, 0);
     mctx.lineTo(2, 0);
     mctx.stroke();
-    // head
     mctx.fillStyle = `rgb(${ORANGE})`;
     mctx.beginPath();
     mctx.moveTo(10, 0);
@@ -244,53 +437,42 @@
     mctx.restore();
   }
 
-  // Direction of steepest descent at (x, y) on the given landscape.
-  let heading = 0;
-  function downhillAngle(bs: Bump[], x: number, y: number) {
-    const gx = field(bs, x + 1, y) - field(bs, x - 1, y);
-    const gy = field(bs, x, y + 1) - field(bs, x, y - 1);
-    if (Math.hypot(gx, gy) < 1e-7) return heading; // flat: keep pointing the same way
-    return Math.atan2(-gy, -gx);
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    const first = !W;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = rect.width;
+    H = rect.height;
+    for (const c of [canvas, marker, off]) {
+      c.width = W * dpr;
+      c.height = H * dpr;
+    }
+    if (first) start = chooseStart(truth);
+    computePath();
+    renderContours(current);
+    composite();
   }
 
   function frame(now: number) {
     if (visible) {
       if (morphStart >= 0) {
-        const p = Math.min(1, (now - morphStart) / MORPH);
-        const e = ease(p);
-        current = lerpBumps(from, to, e);
+        const p = Math.min(1, (now - morphStart) / morphDur);
+        current = lerpBumps(from, to, ease(p));
         renderContours(current);
-        // move the marker along its descent path
-        if (path.length) {
-          const idx = Math.min(path.length - 1, Math.floor(e * (path.length - 1)));
-          ball = path[idx];
-          for (let i = lastTrailIdx + 1; i <= idx; i++) trail.push(path[i]);
-          lastTrailIdx = idx;
-          if (trail.length > 220) trail = trail.slice(-220);
-        }
         if (p >= 1) morphStart = -1;
       }
+      shown += (progress - shown) * 0.04; // glide towards the real training progress
       composite();
     }
     requestAnimationFrame(frame);
   }
 
-  window.addEventListener("nn:backprop", () => {
-    from = current;
-    to = makeLandscape();
-    path = descend(to);
-    lastTrailIdx = 0;
-    if (reduceMotion) {
-      current = to;
-      ball = path[path.length - 1];
-      renderContours(current);
-      composite();
-    } else {
-      morphStart = performance.now();
-    }
-  });
-
   new ResizeObserver(resize).observe(canvas);
   new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(canvas);
-  if (!reduceMotion) requestAnimationFrame(frame);
+  if (reduceMotion) {
+    window.addEventListener("nn:backprop", () => ((shown = progress), composite()));
+    window.addEventListener("nn:toggle", () => ((shown = progress), composite()));
+  } else {
+    requestAnimationFrame(frame);
+  }
 </script>
