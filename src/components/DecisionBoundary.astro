@@ -53,7 +53,6 @@
     classes: number;
     colors: string[]; // "r, g, b" per class
     inputs: number;
-    hints: string[];
     slice: Slice;
     values: Float32Array; // [(r * gx + c) * classes + k] = probability of class k
     train: number[][]; // [x₁ … x₅, class]
@@ -213,8 +212,7 @@
       row.innerHTML =
         `<span class="w-6 font-mono text-slate-100">${name(i)}</span>` +
         `<input type="range" min="-1" max="1" step="0.05" value="${slice.held[i]}" class="w-32 accent-[rgb(56_209_230)]" aria-label="Value of ${name(i)} for this slice">` +
-        `<span class="w-10 text-right font-mono text-slate-300">${slice.held[i].toFixed(2)}</span>` +
-        `<span class="text-slate-500">${b.hints[i]}</span>`;
+        `<span class="w-10 text-right font-mono text-slate-300">${slice.held[i].toFixed(2)}</span>`;
       const input = row.querySelector("input")!;
       const out = row.querySelectorAll("span")[1];
       input.addEventListener("input", () => {
@@ -232,7 +230,7 @@
       for (let i = 0; i < b.inputs; i++) {
         const o = document.createElement("option");
         o.value = String(i);
-        o.textContent = `${name(i)} · ${b.hints[i]}`;
+        o.textContent = name(i);
         sel.appendChild(o);
       }
     }
