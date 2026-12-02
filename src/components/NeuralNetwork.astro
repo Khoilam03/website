@@ -102,12 +102,13 @@
   let cw = 0;
   let ch = 0;
   let R = 6;
+  let arrowLen = 70;
   let pos: { x: number; y: number }[][] = [];
 
   function layersFor(width: number) {
-    if (width < 640) return [4, 7, 8, 7, 3];
-    if (width < 1024) return [5, 9, 11, 9, 4];
-    return [6, 11, 14, 14, 11, 4];
+    if (width < 640) return [4, 8, 10, 8, 3];
+    if (width < 1024) return [5, 10, 13, 13, 10, 4];
+    return [6, 12, 16, 18, 16, 12, 4];
   }
 
   function layout() {
@@ -126,15 +127,18 @@
     }
 
     const wide = cw >= 1024;
-    R = wide ? 6 : 5;
-    const left = wide ? cw * 0.3 : cw * 0.08;
-    const right = cw - (wide ? cw * 0.06 : cw * 0.08);
-    const top = ch * 0.1;
-    const bottom = ch * 0.9;
+    R = wide ? 7 : 5;
+    // Span the whole hero, leaving room only for the in/out arrows at the edges.
+    const edge = wide ? 80 : 44;
+    arrowLen = edge - 12;
+    const left = edge;
+    const right = cw - edge;
+    const top = ch * 0.05;
+    const bottom = ch * 0.95;
     pos = LAYERS.map((n, l) => {
       const x = left + ((right - left) * l) / (L - 1);
       const usable = bottom - top;
-      const gap = Math.min(usable / Math.max(n - 1, 1), n <= 4 ? 110 : 64);
+      const gap = Math.min(usable / Math.max(n - 1, 1), n <= 4 ? 200 : 90);
       const y0 = top + (usable - gap * (n - 1)) / 2;
       return Array.from({ length: n }, (_, i) => ({ x, y: y0 + gap * i }));
     });
@@ -201,9 +205,9 @@
 
     // Input arrows (in) and output arrows (out)
     const inPulse = phase === "forward" ? 1 - clamp01(kf) : 0;
-    pos[0].forEach((p) => arrow(p.x - 70, p.y, p.x - R - 4, 0.35 + 0.5 * inPulse));
+    pos[0].forEach((p) => arrow(p.x - R - 4 - arrowLen, p.y, p.x - R - 4, 0.35 + 0.5 * inPulse));
     const outLit = phase !== "forward" || kf >= L - 1;
-    pos[L - 1].forEach((p) => arrow(p.x + R + 4, p.y, p.x + 70, outLit ? 0.75 : 0.3));
+    pos[L - 1].forEach((p) => arrow(p.x + R + 4, p.y, p.x + R + 4 + arrowLen, outLit ? 0.75 : 0.3));
 
     // Connections — colour = sign of weight, thickness/opacity = magnitude
     for (let l = 0; l < L - 1; l++) {
