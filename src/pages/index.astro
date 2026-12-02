@@ -75,7 +75,7 @@ const year = new Date().getFullYear();
             <ul class="space-y-4">
               {
                 site.education.map((e) => (
-                  <li class="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+                  <li class="rounded-xl border border-white/10 bg-slate-900/70 backdrop-blur-sm p-4">
                     <p class="font-semibold text-white">{e.school}</p>
                     <p class="text-sm text-slate-300">{e.degree}</p>
                     <p class="mt-1 font-mono text-xs text-slate-500">
@@ -129,7 +129,7 @@ const year = new Date().getFullYear();
         {
           site.experience.map((job) => (
             <li class="relative">
-              <span class="absolute -left-[37px] top-1.5 h-3 w-3 rounded-full border-2 border-accent bg-slate-950" />
+              <span class="absolute -left-[37px] top-1.5 h-3 w-3 rounded-full border-2 border-accent bg-slate-900" />
               <p class="font-mono text-xs uppercase tracking-widest text-slate-500">
                 {job.period} · {job.location}
               </p>
@@ -168,7 +168,7 @@ const year = new Date().getFullYear();
       <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
         {
           site.projects.map((p) => (
-            <article class="group flex flex-col rounded-xl border border-white/10 bg-white/[0.02] p-6 transition hover:-translate-y-1 hover:border-accent/40 hover:bg-white/[0.04]">
+            <article class="group flex flex-col rounded-xl border border-white/10 bg-slate-900/70 backdrop-blur-sm p-6 transition hover:-translate-y-1 hover:border-accent/40 hover:bg-white/[0.04]">
               <div class="mb-6 flex items-center justify-between">
                 <svg class="h-9 w-9 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
                   <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />

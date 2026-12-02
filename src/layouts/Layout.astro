@@ -1,6 +1,7 @@
 ---
 import "../styles/global.css";
 import { site } from "../data/site";
+import NeuralNetBackground from "../components/NeuralNetBackground.astro";
 
 interface Props {
   title?: string;
@@ -24,9 +25,10 @@ const { title = `${site.name} — ${site.role}`, description = site.description 
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
-    <meta name="theme-color" content="#020617" />
+    <meta name="theme-color" content="#0f172a" />
   </head>
   <body>
+    <NeuralNetBackground />
     <!-- Soft glow background -->
     <div
       aria-hidden="true"

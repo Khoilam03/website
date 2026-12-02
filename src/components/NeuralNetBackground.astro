@@ -1,0 +1,189 @@
+---
+// Animated neural-network background.
+// Neurons are arranged in layers; weighted connections link each layer to the next.
+// Signals travel along the connections (a "forward pass"); when a neuron receives
+// enough input it activates (glows) and fires signals onward to the next layer.
+---
+
+<canvas
+  id="nn-bg"
+  aria-hidden="true"
+  class="pointer-events-none fixed inset-0 -z-10 h-full w-full"
+></canvas>
+
+<script>
+  type Neuron = { x: number; y: number; layer: number; activation: number; charge: number };
+  type Edge = { from: Neuron; to: Neuron; weight: number };
+  type Signal = { edge: Edge; t: number; speed: number };
+
+  const canvas = document.getElementById("nn-bg") as HTMLCanvasElement;
+  const ctx = canvas.getContext("2d")!;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const CYAN = "56, 209, 230"; // positive weights / activations
+  const VIOLET = "167, 139, 250"; // negative weights
+
+  let neurons: Neuron[] = [];
+  let edges: Edge[] = [];
+  let outgoing = new Map<Neuron, Edge[]>();
+  let signals: Signal[] = [];
+  let width = 0;
+  let height = 0;
+  let lastInput = 0;
+
+  function build() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const small = width < 640;
+    const layerSizes = small ? [3, 5, 5, 2] : [4, 7, 9, 7, 3];
+    const padX = width * (small ? 0.1 : 0.08);
+    const padY = height * 0.14;
+
+    neurons = [];
+    const layers: Neuron[][] = layerSizes.map((size, li) => {
+      const x = padX + ((width - padX * 2) * li) / (layerSizes.length - 1);
+      return Array.from({ length: size }, (_, ni) => {
+        const y = size === 1 ? height / 2 : padY + ((height - padY * 2) * ni) / (size - 1);
+        const n: Neuron = { x, y, layer: li, activation: 0, charge: 0 };
+        neurons.push(n);
+        return n;
+      });
+    });
+
+    edges = [];
+    outgoing = new Map();
+    for (let li = 0; li < layers.length - 1; li++) {
+      for (const from of layers[li]) {
+        const out: Edge[] = [];
+        for (const to of layers[li + 1]) {
+          const e = { from, to, weight: Math.random() * 2 - 1 };
+          edges.push(e);
+          out.push(e);
+        }
+        outgoing.set(from, out);
+      }
+    }
+    signals = [];
+  }
+
+  function fire(n: Neuron) {
+    n.activation = 1;
+    for (const e of outgoing.get(n) ?? []) {
+      // Stronger weights are more likely to carry the signal forward.
+      if (Math.random() < 0.25 + Math.abs(e.weight) * 0.45) {
+        signals.push({ edge: e, t: 0, speed: 0.006 + Math.random() * 0.006 });
+      }
+    }
+  }
+
+  function draw(time: number) {
+    ctx.clearRect(0, 0, width, height);
+
+    // Connections: colour = sign of weight, thickness/opacity = magnitude.
+    for (const e of edges) {
+      const w = Math.abs(e.weight);
+      const glow = Math.max(e.from.activation, e.to.activation) * 0.12;
+      ctx.strokeStyle = `rgba(${e.weight >= 0 ? CYAN : VIOLET}, ${0.04 + w * 0.08 + glow})`;
+      ctx.lineWidth = 0.5 + w;
+      ctx.beginPath();
+      ctx.moveTo(e.from.x, e.from.y);
+      ctx.lineTo(e.to.x, e.to.y);
+      ctx.stroke();
+    }
+
+    // Signals travelling along connections.
+    for (const s of signals) {
+      const { from, to } = s.edge;
+      const x = from.x + (to.x - from.x) * s.t;
+      const y = from.y + (to.y - from.y) * s.t;
+      const color = s.edge.weight >= 0 ? CYAN : VIOLET;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, 8);
+      g.addColorStop(0, `rgba(${color}, 0.85)`);
+      g.addColorStop(1, `rgba(${color}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(x, y, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Neurons: glow brighter when activated.
+    for (const n of neurons) {
+      const a = n.activation;
+      if (a > 0.02) {
+        const g = ctx.createRadialGradient(n.x, n.y, 0, n.x, n.y, 26);
+        g.addColorStop(0, `rgba(${CYAN}, ${0.35 * a})`);
+        g.addColorStop(1, `rgba(${CYAN}, 0)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 26, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = `rgba(15, 23, 42, 1)`;
+      ctx.strokeStyle = `rgba(${CYAN}, ${0.3 + a * 0.6})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, 5 + a * 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    if (reduceMotion) return;
+
+    // Advance signals; deliver input to the target neuron on arrival.
+    const arrived: Signal[] = [];
+    signals = signals.filter((s) => {
+      s.t += s.speed;
+      if (s.t >= 1) {
+        arrived.push(s);
+        return false;
+      }
+      return true;
+    });
+    for (const s of arrived) {
+      const n = s.edge.to;
+      n.charge += Math.abs(s.edge.weight);
+      if (n.charge > 0.6 && n.activation < 0.3) {
+        n.charge = 0;
+        fire(n);
+      }
+    }
+
+    // Decay activations and charge.
+    for (const n of neurons) {
+      n.activation *= 0.96;
+      n.charge *= 0.995;
+    }
+
+    // Feed a new input into the first layer periodically.
+    if (time - lastInput > 1400 && signals.length < 120) {
+      lastInput = time;
+      const inputs = neurons.filter((n) => n.layer === 0);
+      const count = 1 + Math.floor(Math.random() * 2);
+      for (let i = 0; i < count; i++) fire(inputs[Math.floor(Math.random() * inputs.length)]);
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  build();
+  if (reduceMotion) {
+    neurons.forEach((n) => (n.activation = Math.random() * 0.5));
+    draw(0);
+  } else {
+    requestAnimationFrame(draw);
+  }
+
+  let resizeTimer: number | undefined;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      build();
+      if (reduceMotion) draw(0);
+    }, 150);
+  });
+</script>
