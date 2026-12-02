@@ -23,14 +23,19 @@
   <span class="mr-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Loss slice</span>
   {
     [
-      { kind: "random-weights", label: "2 random weights" },
-      { kind: "moving-weights", label: "2 most-moving" },
-      { kind: "blend", label: "blend of all" },
+      {
+        kind: "blend",
+        label: "random directions",
+        title: "Filter-normalized random directions (Li et al., 2018): each axis moves every weight by its own random amount",
+      },
+      { kind: "random-weights", label: "2 random weights", title: "Two single weights picked at random; all others frozen" },
+      { kind: "moving-weights", label: "2 most-moving", title: "The two single weights training is changing fastest" },
     ].map((o) => (
       <button
         type="button"
         data-ls-kind={o.kind}
-        aria-pressed={o.kind === "moving-weights" ? "true" : "false"}
+        title={o.title}
+        aria-pressed={o.kind === "blend" ? "true" : "false"}
         class="rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-1 font-semibold text-slate-300 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
       >
         {o.label}
@@ -313,7 +318,7 @@
   );
   document.querySelector<HTMLButtonElement>("[data-ls-new]")!.addEventListener("click", () =>
     window.dispatchEvent(
-      new CustomEvent("loss:slice", { detail: { kind: land?.kind ?? "moving-weights", fresh: true } }),
+      new CustomEvent("loss:slice", { detail: { kind: land?.kind ?? "blend", fresh: true } }),
     ),
   );
 

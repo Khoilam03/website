@@ -287,6 +287,7 @@
       B.push(Array(LAYERS[l + 1]).fill(0));
     }
     moveAvg = []; // fresh weights: no movement history yet
+    weightHistory.length = 0;
   }
 
   // Restart training with fresh weights on the same data. The charts keep their history.
@@ -320,9 +321,11 @@
   const LS_GX = 40;
   const LS_GY = 24;
   const LS_SAMPLES = 40; // training points the map's loss is measured on
-  let sliceKind: SliceKind = "moving-weights";
+  let sliceKind: SliceKind = "blend";
   // How much each weight has been moving lately (moving average of |Δw| per frame)
   let moveAvg: number[][][] = [];
+  // Snapshots of the weights after recent training frames (this run's path through weight space)
+  const weightHistory: { w: number[][][]; b: number[][] }[] = [];
   let d1: Dir | null = null;
   let d2: Dir | null = null;
   let sliceWeights: { l: number; j: number; i: number }[] = [];
@@ -444,24 +447,26 @@
       orthogonalize(d2, d1);
     }
     savedSlices[kind] = { d1: d1!, d2: d2!, weights: sliceWeights };
-    const R = kind === "random-weights" ? 2.5 : kind === "moving-weights" ? 1.2 : 0.6;
+    // Show the path training has already taken, projected onto this slice, straight away.
+    trail = weightHistory.filter((h) => fitsModel({ w: h.w, b: h.b })).map((h) => slicePos(h.w, h.b));
+    let R = kind === "random-weights" ? 2.5 : kind === "moving-weights" ? 1.2 : 0.6;
+    for (const p of trail) R = Math.max(R, Math.abs(p.a) * 1.15, Math.abs(p.b) * 1.15);
     view = { a0: -R, a1: R, b0: -R, b1: R };
-    trail = [];
     startLandscape();
   }
 
   // Where the current weights sit on the slice: least-squares projection of θ − anchor onto d1, d2.
-  function slicePos() {
+  function slicePos(w: number[][][] = W, bias: number[][] = B) {
     if (!d1 || !d2) return { a: 0, b: 0 };
     let p1 = 0, p2 = 0, g11 = 0, g12 = 0, g22 = 0;
-    for (let l = 0; l < W.length; l++)
-      for (let j = 0; j < W[l].length; j++) {
-        for (let i = 0; i < W[l][j].length; i++) {
-          const dl = W[l][j][i] - anchorW[l][j][i];
+    for (let l = 0; l < w.length; l++)
+      for (let j = 0; j < w[l].length; j++) {
+        for (let i = 0; i < w[l][j].length; i++) {
+          const dl = w[l][j][i] - anchorW[l][j][i];
           const u = d1.w[l][j][i], v = d2.w[l][j][i];
           p1 += dl * u; p2 += dl * v; g11 += u * u; g12 += u * v; g22 += v * v;
         }
-        const db = B[l][j] - anchorB[l][j];
+        const db = bias[l][j] - anchorB[l][j];
         const u = d1.b[l][j], v = d2.b[l][j];
         p1 += db * u; p2 += db * v; g11 += u * u; g12 += u * v; g22 += v * v;
       }
@@ -540,7 +545,7 @@
   function sliceLabels(): [string, string] {
     if (isWeightSlice(sliceKind))
       return sliceWeights.map((e, k) => `weight ${"ab"[k]} · layer ${e.l + 1}→${e.l + 2}`) as [string, string];
-    return ["blend of all weights · direction 1", "blend of all weights · direction 2"];
+    return ["random direction 1 · all weights", "random direction 2 · all weights"];
   }
   function emitLandscape(values: Float32Array, pos: { a: number; b: number }) {
     const eps = isWeightSlice(sliceKind) ? 0.05 : 0.01;
@@ -793,6 +798,9 @@
       phase = "update";
       cycles++;
       record();
+      // remember where the weights have been (so a newly chosen slice can show the path)
+      weightHistory.push({ w: W.map((l) => l.map((r) => [...r])), b: B.map((b) => [...b]) });
+      if (weightHistory.length > 40) weightHistory.shift();
       const p = progressFrom(lossNow);
       if (p >= 1 && !reachedTarget) {
         reachedTarget = true;
