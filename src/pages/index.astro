@@ -39,7 +39,7 @@ const year = new Date().getFullYear();
               </p>
             )
           }
-          <h1 class="text-5xl font-bold tracking-tight text-white [text-shadow:0_2px_16px_rgb(2_6_23/0.9)] sm:text-7xl">
+          <h1 class="text-5xl font-bold tracking-normal text-white [text-shadow:0_2px_16px_rgb(2_6_23/0.9)] sm:text-7xl">
             {site.name}
           </h1>
           <p class="mt-4 text-2xl font-semibold text-slate-50 [text-shadow:0_1px_12px_rgb(2_6_23/0.9)] sm:text-3xl">{site.role}</p>
@@ -100,13 +100,18 @@ const year = new Date().getFullYear();
               <ul class="space-y-4">
                 {
                   site.education.map((e) => (
-                    <li class="rounded-xl border border-white/10 bg-slate-900/80 p-4 backdrop-blur-sm">
-                      <p class="font-semibold text-white">{e.school}</p>
-                      <p class="text-sm font-medium text-slate-200">{e.degree}</p>
-                      <p class="mt-1 font-mono text-xs text-slate-400">
-                        {e.period}
-                        {e.note && <span class="text-accent"> · {e.note}</span>}
-                      </p>
+                    <li class="flex items-start gap-4 rounded-xl border border-white/10 bg-slate-900/80 p-4 backdrop-blur-sm">
+                      <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1.5 shadow-lg shadow-black/30">
+                        <img src={e.logo} alt={`${e.school} logo`} class="h-full w-full object-contain" loading="lazy" />
+                      </div>
+                      <div>
+                        <p class="font-semibold text-white">{e.school}</p>
+                        <p class="text-sm font-medium text-slate-200">{e.degree}</p>
+                        <p class="mt-1 font-mono text-xs text-slate-400">
+                          {e.period}
+                          {e.note && <span class="text-accent"> · {e.note}</span>}
+                        </p>
+                      </div>
                     </li>
                   ))
                 }
@@ -116,8 +121,20 @@ const year = new Date().getFullYear();
               site.certifications.length > 0 && (
                 <div>
                   <h3 class="mb-3 text-sm font-bold uppercase tracking-widest text-slate-200">Certifications</h3>
-                  <ul class="space-y-2 text-sm font-semibold text-slate-100">
-                    {site.certifications.map((c) => <li>{c}</li>)}
+                  <ul class="space-y-3">
+                    {
+                      site.certifications.map((c) => (
+                        <li class="flex items-center gap-4 rounded-xl border border-white/10 bg-slate-900/80 p-4 backdrop-blur-sm">
+                          <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1.5 shadow-lg shadow-black/30">
+                            <img src={c.logo} alt={`${c.issuer} logo`} class="h-full w-full object-contain" loading="lazy" />
+                          </div>
+                          <div>
+                            <p class="font-semibold text-white">{c.name}</p>
+                            <p class="text-sm font-medium text-slate-200">{c.issuer}</p>
+                          </div>
+                        </li>
+                      ))
+                    }
                   </ul>
                 </div>
               )

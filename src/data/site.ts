@@ -43,19 +43,23 @@ export const site = {
   education: [
     {
       school: "University of Pennsylvania",
+      logo: "/logos/upenn.svg",
       degree: "Master's in Artificial Intelligence",
       period: "2025 — 2027",
       note: "",
     },
     {
       school: "Virginia Tech",
+      logo: "/logos/virginia-tech.svg",
       degree: "B.S. Computer Science, Minor in Mathematics",
       period: "2021 — 2025",
       note: "GPA 3.81",
     },
   ],
 
-  certifications: ["Deep Learning Certification — Carnegie Mellon University"],
+  certifications: [
+    { name: "Deep Learning Certification", issuer: "Carnegie Mellon University", logo: "/logos/cmu.svg" },
+  ],
 
   experience: [
     {
