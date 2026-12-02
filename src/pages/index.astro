@@ -1,16 +1,192 @@
 ---
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import SectionHeading from "../components/SectionHeading.astro";
+import { site } from "../data/site";
+
+const year = new Date().getFullYear();
 ---
 
-<html lang="en">
-	<head>
-		<meta charset="utf-8" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-		<link rel="icon" href="/favicon.ico" />
-		<meta name="viewport" content="width=device-width" />
-		<meta name="generator" content={Astro.generator} />
-		<title>Astro</title>
-	</head>
-	<body>
-		<h1>Astro</h1>
-	</body>
-</html>
+<Layout>
+  <Header />
+
+  <main id="top" class="mx-auto max-w-5xl px-6">
+    <!-- Hero -->
+    <section class="flex min-h-[calc(100vh-4rem)] flex-col justify-center py-24">
+      {
+        site.availableForWork && (
+          <p class="mb-6 inline-flex w-fit items-center gap-2 rounded-full border border-accent/30 bg-accent-soft px-3 py-1 text-xs font-medium text-accent">
+            <span class="relative flex h-2 w-2">
+              <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" />
+              <span class="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+            </span>
+            Available for new opportunities
+          </p>
+        )
+      }
+      <h1 class="text-5xl font-bold tracking-tight text-white sm:text-7xl">
+        {site.name}
+      </h1>
+      <p class="mt-4 text-2xl font-medium text-slate-300 sm:text-3xl">
+        {site.role}
+        <span class="text-slate-500">· {site.location}</span>
+      </p>
+      <p class="mt-6 max-w-xl text-lg leading-relaxed">{site.tagline}</p>
+
+      <div class="mt-10 flex flex-wrap items-center gap-4">
+        <a
+          href="#projects"
+          class="rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-slate-950 transition hover:brightness-110"
+        >
+          View my work
+        </a>
+        <a
+          href="#contact"
+          class="rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:border-accent hover:text-accent"
+        >
+          Get in touch
+        </a>
+        {
+          site.resumeUrl && (
+            <a
+              href={site.resumeUrl}
+              target="_blank"
+              rel="noopener"
+              class="px-2 py-3 text-sm font-semibold text-slate-300 underline-offset-4 hover:text-white hover:underline"
+            >
+              Résumé ↗
+            </a>
+          )
+        }
+      </div>
+    </section>
+
+    <!-- About -->
+    <section id="about" class="reveal py-24">
+      <SectionHeading index="01" title="About" />
+      <div class="grid gap-12 md:grid-cols-[3fr_2fr]">
+        <div class="space-y-4 text-lg leading-relaxed">
+          {site.about.map((p) => <p>{p}</p>)}
+        </div>
+        <div>
+          <h3 class="mb-4 text-sm font-semibold uppercase tracking-widest text-slate-500">
+            Technologies
+          </h3>
+          <ul class="flex flex-wrap gap-2">
+            {
+              site.skills.map((s) => (
+                <li class="rounded-md border border-white/10 bg-white/[0.03] px-3 py-1.5 text-sm text-slate-300">
+                  {s}
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Experience -->
+    <section id="experience" class="reveal py-24">
+      <SectionHeading index="02" title="Experience" />
+      <ol class="relative space-y-12 border-l border-white/10 pl-8">
+        {
+          site.experience.map((job) => (
+            <li class="relative">
+              <span class="absolute -left-[37px] top-1.5 h-3 w-3 rounded-full border-2 border-accent bg-slate-950" />
+              <p class="font-mono text-xs uppercase tracking-widest text-slate-500">
+                {job.period}
+              </p>
+              <h3 class="mt-2 text-lg font-semibold text-white">
+                {job.role} ·{" "}
+                {job.url ? (
+                  <a href={job.url} target="_blank" rel="noopener" class="text-accent hover:underline">
+                    {job.company}
+                  </a>
+                ) : (
+                  <span class="text-accent">{job.company}</span>
+                )}
+              </h3>
+              <p class="mt-3 max-w-2xl leading-relaxed">{job.summary}</p>
+              <ul class="mt-4 flex flex-wrap gap-2">
+                {job.tags.map((t) => (
+                  <li class="rounded-full bg-accent-soft px-3 py-1 text-xs font-medium text-accent">{t}</li>
+                ))}
+              </ul>
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+
+    <!-- Projects -->
+    <section id="projects" class="reveal py-24">
+      <SectionHeading index="03" title="Projects" />
+      <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        {
+          site.projects.map((p) => (
+            <article class="group flex flex-col rounded-xl border border-white/10 bg-white/[0.02] p-6 transition hover:-translate-y-1 hover:border-accent/40 hover:bg-white/[0.04]">
+              <div class="mb-6 flex items-center justify-between">
+                <svg class="h-9 w-9 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+                </svg>
+                <div class="flex gap-3 text-sm">
+                  {p.sourceUrl && (
+                    <a href={p.sourceUrl} target="_blank" rel="noopener" class="hover:text-accent">Code</a>
+                  )}
+                  {p.liveUrl && (
+                    <a href={p.liveUrl} target="_blank" rel="noopener" class="hover:text-accent">Live ↗</a>
+                  )}
+                </div>
+              </div>
+              <h3 class="text-lg font-semibold text-white transition group-hover:text-accent">{p.title}</h3>
+              <p class="mt-3 flex-1 text-sm leading-relaxed">{p.description}</p>
+              <ul class="mt-6 flex flex-wrap gap-x-4 gap-y-1 font-mono text-xs text-slate-500">
+                {p.tags.map((t) => <li>{t}</li>)}
+              </ul>
+            </article>
+          ))
+        }
+      </div>
+    </section>
+
+    <!-- Contact -->
+    <section id="contact" class="reveal py-32 text-center">
+      <p class="font-mono text-sm text-accent">04. What's next?</p>
+      <h2 class="mt-4 text-4xl font-bold tracking-tight text-white sm:text-5xl">
+        Let's work together
+      </h2>
+      <p class="mx-auto mt-6 max-w-lg text-lg leading-relaxed">
+        Whether you have a question, an opportunity, or just want to say hi — my
+        inbox is always open.
+      </p>
+      <a
+        href={`mailto:${site.email}`}
+        class="mt-10 inline-block rounded-lg border border-accent px-8 py-4 text-sm font-semibold text-accent transition hover:bg-accent-soft"
+      >
+        Say hello
+      </a>
+    </section>
+  </main>
+
+  <footer class="border-t border-white/5">
+    <div
+      class="mx-auto flex max-w-5xl flex-col items-center justify-between gap-4 px-6 py-8 text-sm sm:flex-row"
+    >
+      <p>© {year} {site.name}</p>
+      <ul class="flex gap-6">
+        {
+          site.socials.map((s) => (
+            <li>
+              <a href={s.url} target="_blank" rel="noopener" class="transition hover:text-accent">
+                {s.label}
+              </a>
+            </li>
+          ))
+        }
+        <li>
+          <a href={`mailto:${site.email}`} class="transition hover:text-accent">Email</a>
+        </li>
+      </ul>
+    </div>
+  </footer>
+</Layout>
