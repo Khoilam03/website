@@ -249,7 +249,7 @@
       heading += reduceMotion ? diff : diff * 0.15;
     }
     const pulse = (Math.sin(performance.now() / 400) + 1) / 2;
-    const haloR = dragging || handleHover ? 28 : 18;
+    const haloR = dragging || handleHover ? 22 : 12;
     const halo = mctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, haloR);
     halo.addColorStop(0, `rgba(${ORANGE}, ${dragging || handleHover ? 0.5 : 0.28 + pulse * 0.17})`);
     halo.addColorStop(1, `rgba(${ORANGE}, 0)`);
@@ -261,20 +261,20 @@
     mctx.translate(p.x, p.y);
     mctx.rotate(heading);
     mctx.shadowColor = `rgba(${ORANGE}, 1)`;
-    mctx.shadowBlur = 10;
+    mctx.shadowBlur = 7;
     mctx.strokeStyle = `rgb(${ORANGE})`;
-    mctx.lineWidth = 2;
+    mctx.lineWidth = 1.5;
     mctx.lineCap = "round";
     mctx.beginPath();
-    mctx.moveTo(-10, 0);
-    mctx.lineTo(2, 0);
+    mctx.moveTo(-6, 0);
+    mctx.lineTo(1, 0);
     mctx.stroke();
     mctx.fillStyle = `rgb(${ORANGE})`;
     mctx.beginPath();
-    mctx.moveTo(10, 0);
-    mctx.lineTo(0.5, -5);
-    mctx.lineTo(3, 0);
-    mctx.lineTo(0.5, 5);
+    mctx.moveTo(6.5, 0);
+    mctx.lineTo(0, -3.5);
+    mctx.lineTo(2, 0);
+    mctx.lineTo(0, 3.5);
     mctx.closePath();
     mctx.fill();
     mctx.restore();
