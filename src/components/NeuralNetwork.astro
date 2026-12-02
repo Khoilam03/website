@@ -1,0 +1,480 @@
+---
+// A small neural network (4 → 6 → 6 → 2) that actually trains in the browser.
+// Each epoch animates three phases:
+//   1. Forward pass  — inputs flow left → right, neurons light up with their activations
+//   2. Loss          — predictions ŷ are compared with targets y
+//   3. Backprop      — gradients flow right → left (orange) and the weights update
+// After each update it fires a "nn:backprop" event (used by the loss-landscape map).
+---
+
+<div class="w-full">
+  <canvas
+    id="nn-canvas"
+    role="img"
+    aria-label="Animated neural network: inputs flow forward to outputs, the loss is computed, then gradients flow backward to update the weights."
+    class="block h-[340px] w-full sm:h-[420px]"
+  ></canvas>
+
+  <div class="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+    <ol id="nn-phases" class="flex flex-wrap gap-2">
+      <li data-phase="forward" class="phase forward">1 · Forward pass</li>
+      <li data-phase="loss" class="phase loss">2 · Loss</li>
+      <li data-phase="backward" class="phase backward">3 · Backpropagation</li>
+    </ol>
+    <p class="font-mono text-slate-400">
+      epoch&nbsp;<span id="nn-epoch" class="text-white">0</span>&nbsp;·&nbsp;loss&nbsp;<span id="nn-loss" class="text-orange-300">—</span>
+    </p>
+  </div>
+</div>
+
+<style>
+  .phase {
+    border: 1px solid rgb(255 255 255 / 0.1);
+    border-radius: 9999px;
+    padding: 0.25rem 0.75rem;
+    color: rgb(100 116 139);
+    transition: all 0.3s ease;
+  }
+  .phase.forward[data-active="true"] {
+    border-color: rgb(56 209 230 / 0.6);
+    background: rgb(56 209 230 / 0.12);
+    color: rgb(165 243 252);
+  }
+  .phase.loss[data-active="true"] {
+    border-color: rgb(250 204 21 / 0.6);
+    background: rgb(250 204 21 / 0.1);
+    color: rgb(254 240 138);
+  }
+  .phase.backward[data-active="true"] {
+    border-color: rgb(251 146 60 / 0.7);
+    background: rgb(251 146 60 / 0.14);
+    color: rgb(254 215 170);
+  }
+</style>
+
+<script>
+  const LAYERS = [4, 6, 6, 2];
+  const L = LAYERS.length;
+  const T_LAYER = 750; // ms per layer transition
+  const T_LOSS = 1100;
+  const T_PAUSE = 900;
+  const LR = 0.35;
+
+  const CYAN = "56, 209, 230";
+  const VIOLET = "167, 139, 250";
+  const ORANGE = "251, 146, 60";
+  const YELLOW = "250, 204, 21";
+  const SLATE = "148, 163, 184";
+  const SUB = ["₁", "₂", "₃", "₄", "₅", "₆"];
+
+  const canvas = document.getElementById("nn-canvas") as HTMLCanvasElement;
+  const ctx = canvas.getContext("2d")!;
+  const epochEl = document.getElementById("nn-epoch")!;
+  const lossEl = document.getElementById("nn-loss")!;
+  const phaseEls = document.querySelectorAll<HTMLElement>("#nn-phases [data-phase]");
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const rand = (a: number, b: number) => a + Math.random() * (b - a);
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+  const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
+
+  // ── Model ────────────────────────────────────────────────
+  // W[l][j][i]: weight from neuron i in layer l to neuron j in layer l+1
+  let W: number[][][] = [];
+  let B: number[][] = [];
+  let oldW: number[][][] = [];
+  let gradW: number[][][] = [];
+  let acts: number[][] = [];
+  let deltas: number[][] = [];
+  let data: { x: number[]; y: number[] }[] = [];
+  let sample = { x: [] as number[], y: [] as number[] };
+  let sampleIdx = 0;
+  let epoch = 0;
+  let loss = 0;
+  let recent: number[] = [];
+  let resetNext = false;
+  // Per-layer maxima, used to normalise the visuals
+  let maxContrib: number[] = [];
+  let maxGrad: number[] = [];
+  let maxDelta: number[] = [];
+
+  function init() {
+    W = [];
+    B = [];
+    for (let l = 0; l < L - 1; l++) {
+      const nIn = LAYERS[l];
+      const nOut = LAYERS[l + 1];
+      const scale = 1.6 / Math.sqrt(nIn);
+      W.push(Array.from({ length: nOut }, () => Array.from({ length: nIn }, () => rand(-1, 1) * scale)));
+      B.push(Array.from({ length: nOut }, () => rand(-0.2, 0.2)));
+    }
+    data = Array.from({ length: 4 }, () => ({
+      x: Array.from({ length: LAYERS[0] }, () => rand(-1, 1)),
+      y: Array.from({ length: LAYERS[L - 1] }, () => rand(-0.8, 0.8)),
+    }));
+    epoch = 0;
+    recent = [];
+  }
+
+  function forward(x: number[]) {
+    acts = [x];
+    for (let l = 0; l < L - 1; l++) {
+      const prev = acts[l];
+      acts.push(W[l].map((row, j) => Math.tanh(row.reduce((s, w, i) => s + w * prev[i], B[l][j]))));
+    }
+  }
+
+  function backward(y: number[]) {
+    deltas = new Array(L);
+    const out = acts[L - 1];
+    deltas[L - 1] = out.map((a, j) => (a - y[j]) * (1 - a * a));
+    for (let l = L - 2; l >= 0; l--) {
+      deltas[l] = acts[l].map((a, i) => {
+        const s = W[l].reduce((sum, row, j) => sum + row[i] * deltas[l + 1][j], 0);
+        return s * (1 - a * a);
+      });
+    }
+    gradW = W.map((layer, l) => layer.map((row, j) => row.map((_, i) => deltas[l + 1][j] * acts[l][i])));
+    oldW = W.map((layer) => layer.map((row) => [...row]));
+    for (let l = 0; l < L - 1; l++) {
+      for (let j = 0; j < W[l].length; j++) {
+        for (let i = 0; i < W[l][j].length; i++) W[l][j][i] -= LR * gradW[l][j][i];
+        B[l][j] -= LR * deltas[l + 1][j];
+      }
+    }
+  }
+
+  function startEpoch() {
+    if (resetNext) {
+      init();
+      resetNext = false;
+    }
+    sample = data[sampleIdx++ % data.length];
+    forward(sample.x);
+    loss = 0.5 * acts[L - 1].reduce((s, a, j) => s + (a - sample.y[j]) ** 2, 0);
+    backward(sample.y);
+
+    maxContrib = oldW.map((layer, l) =>
+      Math.max(1e-6, ...layer.flatMap((row) => row.map((w, i) => Math.abs(w * acts[l][i])))),
+    );
+    maxGrad = gradW.map((layer) => Math.max(1e-6, ...layer.flatMap((row) => row.map(Math.abs))));
+    maxDelta = deltas.map((d) => Math.max(1e-6, ...d.map(Math.abs)));
+  }
+
+  // ── Layout ───────────────────────────────────────────────
+  let cw = 0;
+  let ch = 0;
+  let R = 12;
+  let small = false;
+  let pos: { x: number; y: number }[][] = [];
+
+  function layout() {
+    const rect = canvas.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    cw = rect.width;
+    ch = rect.height;
+    canvas.width = cw * dpr;
+    canvas.height = ch * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    small = cw < 440;
+    R = small ? 9 : 12;
+    const padL = small ? 62 : 80;
+    const padR = small ? 84 : 104;
+    const padT = 40;
+    const padB = 34;
+    const usable = ch - padT - padB;
+    pos = LAYERS.map((n, l) => {
+      const x = padL + ((cw - padL - padR) * l) / (L - 1);
+      const gap = Math.min(usable / Math.max(n - 1, 1), n <= 2 ? 90 : 62);
+      const y0 = padT + (usable - gap * (n - 1)) / 2;
+      return Array.from({ length: n }, (_, i) => ({ x, y: y0 + gap * i }));
+    });
+  }
+
+  // ── Timeline ─────────────────────────────────────────────
+  type Phase = "forward" | "loss" | "backward" | "update";
+  const DUR: Record<Phase, number> = {
+    forward: (L - 1) * T_LAYER,
+    loss: T_LOSS,
+    backward: (L - 1) * T_LAYER,
+    update: T_PAUSE,
+  };
+  let phase: Phase = "forward";
+  let phaseStart = 0;
+  let last = 0;
+  let visible = true;
+
+  function setPills() {
+    phaseEls.forEach((el) => (el.dataset.active = String(el.dataset.phase === phase)));
+  }
+
+  function nextPhase(now: number) {
+    if (phase === "forward") {
+      phase = "loss";
+    } else if (phase === "loss") {
+      phase = "backward";
+    } else if (phase === "backward") {
+      phase = "update";
+      epoch++;
+      recent.push(loss);
+      if (recent.length > 4) recent.shift();
+      const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+      epochEl.textContent = String(epoch);
+      lossEl.textContent = avg.toFixed(4);
+      if (recent.length === 4 && avg < 0.002) resetNext = true;
+      window.dispatchEvent(new CustomEvent("nn:backprop", { detail: { epoch, loss: avg } }));
+    } else {
+      startEpoch();
+      phase = "forward";
+    }
+    phaseStart = now;
+    setPills();
+  }
+
+  // ── Drawing ──────────────────────────────────────────────
+  const fmt = (v: number) => (v >= 0 ? " " : "") + v.toFixed(2);
+
+  function dispWeight(l: number, j: number, i: number, kf: number) {
+    if (phase === "forward" || phase === "loss") return oldW[l][j][i];
+    if (phase === "update") return W[l][j][i];
+    const u = ease(clamp01(kf - (L - 2 - l)));
+    return oldW[l][j][i] + (W[l][j][i] - oldW[l][j][i]) * u;
+  }
+
+  function arrow(x1: number, y: number, x2: number, color: string) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x1, y);
+    ctx.lineTo(x2 - 5, y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x2, y);
+    ctx.lineTo(x2 - 6, y - 3.5);
+    ctx.lineTo(x2 - 6, y + 3.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function dot(x: number, y: number, r: number, color: string, alpha: number) {
+    ctx.save();
+    ctx.shadowColor = `rgba(${color}, ${alpha})`;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = `rgba(${color}, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function draw(t: number) {
+    ctx.clearRect(0, 0, cw, ch);
+    const kf = t / T_LAYER; // progress in "layers" for forward/backward phases
+    const fontSize = small ? 9 : 11;
+    const mono = `${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+
+    // Column headers
+    ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "alphabetic";
+    const headers = LAYERS.map((_, l) => (l === 0 ? "INPUT" : l === L - 1 ? "OUTPUT" : `HIDDEN ${l}`));
+    headers.forEach((h, l) => {
+      const io = l === 0 || l === L - 1;
+      ctx.fillStyle = io ? `rgba(${CYAN}, 0.95)` : `rgba(${SLATE}, 0.7)`;
+      ctx.fillText(h, pos[l][0].x, 16);
+    });
+
+    // Connections
+    for (let l = 0; l < L - 1; l++) {
+      const over = phase === "backward" ? kf - (L - 2 - l) : -1;
+      const glow = over <= 0 ? 0 : over < 1 ? over : Math.max(0, 2 - over);
+      for (let j = 0; j < LAYERS[l + 1]; j++) {
+        for (let i = 0; i < LAYERS[l]; i++) {
+          const a = pos[l][i];
+          const b = pos[l + 1][j];
+          const w = dispWeight(l, j, i, kf);
+          const m = Math.min(Math.abs(w), 1.5) / 1.5;
+          ctx.strokeStyle = `rgba(${w >= 0 ? CYAN : VIOLET}, ${0.07 + m * 0.33})`;
+          ctx.lineWidth = 0.4 + m * 2.2;
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.stroke();
+          if (glow > 0) {
+            const g = Math.abs(gradW[l][j][i]) / maxGrad[l];
+            ctx.strokeStyle = `rgba(${ORANGE}, ${glow * (0.15 + 0.7 * g)})`;
+            ctx.lineWidth = 0.8 + g * 2.5;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        }
+      }
+    }
+
+    // Signals travelling along connections
+    for (let l = 0; l < L - 1; l++) {
+      for (let j = 0; j < LAYERS[l + 1]; j++) {
+        for (let i = 0; i < LAYERS[l]; i++) {
+          const a = pos[l][i];
+          const b = pos[l + 1][j];
+          if (phase === "forward") {
+            const local = kf - l;
+            if (local <= 0 || local >= 1) continue;
+            const c = oldW[l][j][i] * acts[l][i];
+            const s = Math.abs(c) / maxContrib[l];
+            const p = ease(local);
+            dot(a.x + (b.x - a.x) * p, a.y + (b.y - a.y) * p, 1.6 + s * 2.4, c >= 0 ? CYAN : VIOLET, 0.25 + 0.75 * s);
+          } else if (phase === "backward") {
+            const local = kf - (L - 2 - l);
+            if (local <= 0 || local >= 1) continue;
+            const s = Math.abs(gradW[l][j][i]) / maxGrad[l];
+            const p = 1 - ease(local);
+            dot(a.x + (b.x - a.x) * p, a.y + (b.y - a.y) * p, 1.6 + s * 2.6, ORANGE, 0.3 + 0.7 * s);
+          }
+        }
+      }
+    }
+
+    // Neurons
+    for (let l = 0; l < L; l++) {
+      for (let n = 0; n < LAYERS[l]; n++) {
+        const p = pos[l][n];
+        const act = acts[l][n];
+
+        let revealed = 1;
+        let flash = 0;
+        if (phase === "forward" && l > 0) {
+          revealed = kf >= l ? 1 : 0;
+          flash = kf >= l ? Math.max(0, 1 - (kf - l) * 1.5) : 0;
+        }
+
+        // backward: delta ring appears when the gradient reaches this layer
+        let ring = 0;
+        if (phase === "backward") {
+          const arrive = L - 1 - l;
+          if (kf >= arrive) ring = Math.min(1, (kf - arrive) * 3) * (0.3 + (0.7 * Math.abs(deltas[l][n])) / maxDelta[l]);
+        }
+
+        if (flash > 0) dot(p.x, p.y, R + 6 * flash, act >= 0 ? CYAN : VIOLET, 0.35 * flash);
+
+        ctx.fillStyle = "rgb(15, 23, 42)";
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, R, 0, Math.PI * 2);
+        ctx.fill();
+        if (revealed) {
+          ctx.fillStyle = `rgba(${act >= 0 ? CYAN : VIOLET}, ${0.12 + 0.6 * Math.abs(act)})`;
+          ctx.fill();
+        }
+        const io = l === 0 || l === L - 1;
+        ctx.strokeStyle = io ? `rgba(${CYAN}, 0.9)` : `rgba(${SLATE}, 0.55)`;
+        ctx.lineWidth = io ? 1.8 : 1.2;
+        ctx.stroke();
+
+        if (ring > 0) {
+          ctx.strokeStyle = `rgba(${ORANGE}, ${ring})`;
+          ctx.lineWidth = 1 + 2.5 * ring;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, R + 4, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Input labels + arrows
+    ctx.font = mono;
+    ctx.textBaseline = "middle";
+    pos[0].forEach((p, i) => {
+      arrow(4, p.y, p.x - R - 3, `rgba(${CYAN}, 0.7)`);
+      ctx.textAlign = "left";
+      ctx.fillStyle = `rgba(${CYAN}, 0.95)`;
+      ctx.fillText(`x${SUB[i]} ${fmt(sample.x[i])}`, 2, p.y - fontSize);
+    });
+
+    // Output labels + arrows
+    const outRevealed = phase !== "forward" || kf >= L - 1;
+    const lossPhase = phase === "loss";
+    const q = lossPhase ? t / T_LOSS : 1;
+    pos[L - 1].forEach((p, j) => {
+      const x0 = p.x + R + 3;
+      arrow(x0, p.y, x0 + (small ? 14 : 20), `rgba(${CYAN}, 0.7)`);
+      const tx = x0 + (small ? 18 : 25);
+      ctx.textAlign = "left";
+      ctx.fillStyle = `rgba(${CYAN}, 0.95)`;
+      ctx.fillText(`ŷ${SUB[j]} ${outRevealed ? fmt(acts[L - 1][j]) : "  ?"}`, tx, p.y - fontSize * 0.6);
+      const hl = phase === "loss" || phase === "backward";
+      ctx.fillStyle = hl ? `rgba(${YELLOW}, 0.95)` : `rgba(${SLATE}, 0.75)`;
+      ctx.fillText(`y${SUB[j]} ${fmt(sample.y[j])}`, tx, p.y + fontSize * 0.9);
+
+      if (lossPhase) {
+        ctx.strokeStyle = `rgba(${YELLOW}, ${0.8 * (1 - q)})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, R + 4 + q * 16, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    });
+
+    // Loss readout under the output column
+    if (phase !== "forward") {
+      const last = pos[L - 1][LAYERS[L - 1] - 1];
+      const alpha = phase === "loss" ? clamp01(q * 3) : phase === "update" ? 0.5 : 0.9;
+      ctx.textAlign = "right";
+      ctx.font = `600 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      ctx.fillStyle = `rgba(${YELLOW}, ${alpha})`;
+      const lossText = small ? `L = ${loss.toFixed(3)}` : `loss L(ŷ, y) = ${loss.toFixed(3)}`;
+      ctx.fillText(lossText, cw - 2, Math.min(last.y + 44, ch - 26));
+    }
+
+    // Phase caption along the bottom
+    const captions: Record<Phase, string> = {
+      forward: "→ forward pass: inputs propagate through the weights",
+      loss: "compare prediction ŷ with target y",
+      backward: "← backpropagation: gradients flow back, weights update",
+      update: "weights updated · next sample",
+    };
+    ctx.textAlign = "left";
+    ctx.font = mono;
+    ctx.fillStyle =
+      phase === "backward" ? `rgba(${ORANGE}, 0.9)` : phase === "loss" ? `rgba(${YELLOW}, 0.9)` : `rgba(${SLATE}, 0.8)`;
+    ctx.fillText(captions[phase], 2, ch - 8);
+  }
+
+  function frame(now: number) {
+    const dt = last ? now - last : 0;
+    last = now;
+    // Freeze the timeline while off-screen or after the tab was in the background.
+    if (!visible || dt > 100) phaseStart += dt;
+    if (visible) {
+      let t = now - phaseStart;
+      while (t >= DUR[phase]) {
+        nextPhase(now);
+        t = 0;
+      }
+      draw(t);
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ── Boot ─────────────────────────────────────────────────
+  init();
+  startEpoch();
+  layout();
+  new ResizeObserver(() => {
+    layout();
+    if (reduceMotion) draw(0);
+  }).observe(canvas);
+  new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(canvas);
+
+  if (reduceMotion) {
+    phase = "update";
+    draw(0);
+  } else {
+    setPills();
+    phaseStart = performance.now();
+    requestAnimationFrame(frame);
+  }
+</script>

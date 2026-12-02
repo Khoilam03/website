@@ -12,7 +12,7 @@ export const site = {
     "Khoi Lam — data and AI professional working across analytics, forecasting, machine learning, and AI-enabled applications.",
   email: "khoi.lam1123@gmail.com",
   phone: "+1 (346) 454-1995",
-  resumeUrl: "", // e.g. "/resume.pdf" (put the file in /public). Leave empty to hide.
+  resumeUrl: "/Khoi-Lam-Resume.pdf", // file lives in /public. Leave empty to hide.
   availableForWork: true,
 
   // Add your profiles here, e.g. { label: "GitHub", url: "https://github.com/..." }
@@ -62,6 +62,7 @@ export const site = {
     {
       role: "Operations Analyst Engineer",
       company: "Calpine",
+      logo: "/logos/calpine.png",
       location: "Houston, TX",
       url: "",
       period: "Jun 2025 — Present",
@@ -75,6 +76,7 @@ export const site = {
     {
       role: "Machine Learning / Data Science Intern",
       company: "The Brite Group",
+      logo: "/logos/brite-group.png",
       location: "Leesburg, VA",
       url: "",
       period: "Oct 2024 — Jun 2025",
@@ -88,6 +90,7 @@ export const site = {
     {
       role: "Software Engineering Intern",
       company: "FPT",
+      logo: "/logos/fpt.svg",
       location: "Hanoi, Vietnam",
       url: "",
       period: "May 2024 — Aug 2025",

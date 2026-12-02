@@ -2,12 +2,18 @@
 interface Props {
   index: string;
   title: string;
+  light?: boolean; // for sections with a light background
 }
-const { index, title } = Astro.props;
+const { index, title, light = false } = Astro.props;
 ---
 
-<h2 class="mb-10 flex items-center gap-4 text-2xl font-semibold tracking-tight text-white">
-  <span class="font-mono text-base font-normal text-accent">{index}.</span>
+<h2
+  class:list={[
+    "mb-10 flex items-center gap-4 text-2xl font-semibold tracking-tight",
+    light ? "text-slate-900" : "text-white",
+  ]}
+>
+  <span class:list={["font-mono text-base font-normal", light ? "text-cyan-700" : "text-accent"]}>{index}.</span>
   {title}
-  <span class="h-px flex-1 bg-white/10"></span>
+  <span class:list={["h-px flex-1", light ? "bg-slate-300" : "bg-white/10"]}></span>
 </h2>

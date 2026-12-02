@@ -1,0 +1,274 @@
+---
+// Topographic "loss landscape" drawn behind the hero.
+// Every time the network finishes a backpropagation step ("nn:backprop" event),
+// the terrain morphs into a new landscape and the θ marker takes a gradient-descent
+// step downhill, leaving a trail.
+---
+
+<canvas id="loss-map" aria-hidden="true" class="absolute inset-0 h-full w-full"></canvas>
+
+<script>
+  type Bump = { x: number; y: number; s: number; a: number };
+
+  const CYAN = [56, 209, 230];
+  const VIOLET = [167, 139, 250];
+  const ORANGE = "251, 146, 60";
+  const MORPH = 1600;
+  const STEP = 14; // contour grid resolution (px)
+  const LEVELS = 14;
+
+  const canvas = document.getElementById("loss-map") as HTMLCanvasElement;
+  const ctx = canvas.getContext("2d")!;
+  const off = document.createElement("canvas");
+  const octx = off.getContext("2d")!;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+  // Keep the θ marker out from behind the network panel so it never looks like a stray dot.
+  function inPanel(x: number, y: number) {
+    const panel = document.querySelector("[data-nn-panel]");
+    if (!panel) return false;
+    const c = canvas.getBoundingClientRect();
+    const p = panel.getBoundingClientRect();
+    const m = 24;
+    return x > p.left - c.left - m && x < p.right - c.left + m && y > p.top - c.top - m && y < p.bottom - c.top + m;
+  }
+  const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+
+  let W = 0;
+  let H = 0;
+  let dpr = 1;
+  let visible = true;
+
+  function makeLandscape(): Bump[] {
+    const bumps: Bump[] = [];
+    for (let i = 0; i < 7; i++) bumps.push({ x: rand(0, 1), y: rand(0, 1), s: rand(0.08, 0.2), a: rand(-1, 1) });
+    bumps.push({ x: rand(0.1, 0.9), y: rand(0.2, 0.8), s: rand(0.16, 0.26), a: -1.6 }); // a deep valley
+    bumps.push({ x: rand(0.1, 0.9), y: rand(0.2, 0.8), s: rand(0.18, 0.3), a: 1.2 }); // a big hill
+    return bumps;
+  }
+
+  let from = makeLandscape();
+  let to = from;
+  let current = from;
+  let morphStart = -1;
+
+  // θ marker doing gradient descent
+  let ball = { x: 0, y: 0 };
+  let path: { x: number; y: number }[] = [];
+  let trail: { x: number; y: number }[] = [];
+  let lastTrailIdx = 0;
+
+  function field(bs: Bump[], px: number, py: number) {
+    const u = Math.min(W, H) || 1;
+    let v = 0;
+    for (const b of bs) {
+      const dx = (px - b.x * W) / u;
+      const dy = (py - b.y * H) / u;
+      v += b.a * Math.exp(-(dx * dx + dy * dy) / (2 * b.s * b.s));
+    }
+    return v;
+  }
+
+  function lerpBumps(a: Bump[], b: Bump[], t: number): Bump[] {
+    return a.map((p, i) => ({
+      x: p.x + (b[i].x - p.x) * t,
+      y: p.y + (b[i].y - p.y) * t,
+      s: p.s + (b[i].s - p.s) * t,
+      a: p.a + (b[i].a - p.a) * t,
+    }));
+  }
+
+  // Marching-squares contour lines into the offscreen canvas.
+  // Edges: 0 top, 1 right, 2 bottom, 3 left. Corners bits: 8 tl, 4 tr, 2 br, 1 bl.
+  const CASES: number[][][] = [
+    [], [[3, 2]], [[2, 1]], [[3, 1]], [[0, 1]], [[0, 1], [3, 2]], [[0, 2]], [[3, 0]],
+    [[3, 0]], [[0, 2]], [[3, 0], [2, 1]], [[0, 1]], [[3, 1]], [[2, 1]], [[3, 2]], [],
+  ];
+
+  function renderContours(bs: Bump[]) {
+    octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    octx.clearRect(0, 0, W, H);
+    const cols = Math.ceil(W / STEP);
+    const rows = Math.ceil(H / STEP);
+    const vals = new Float32Array((cols + 1) * (rows + 1));
+    let min = Infinity;
+    let max = -Infinity;
+    for (let r = 0; r <= rows; r++) {
+      for (let c = 0; c <= cols; c++) {
+        const v = field(bs, c * STEP, r * STEP);
+        vals[r * (cols + 1) + c] = v;
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+    const at = (c: number, r: number) => vals[r * (cols + 1) + c];
+
+    for (let k = 1; k <= LEVELS; k++) {
+      const f = k / (LEVELS + 1);
+      const lv = min + (max - min) * f;
+      const col = CYAN.map((cv, i) => Math.round(cv + (VIOLET[i] - cv) * f));
+      octx.strokeStyle = `rgba(${col.join(",")}, ${0.1 + (1 - f) * 0.16})`;
+      octx.lineWidth = k <= 2 ? 1.4 : 1;
+      octx.beginPath();
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const v0 = at(c, r), v1 = at(c + 1, r), v2 = at(c + 1, r + 1), v3 = at(c, r + 1);
+          const idx = (v0 > lv ? 8 : 0) | (v1 > lv ? 4 : 0) | (v2 > lv ? 2 : 0) | (v3 > lv ? 1 : 0);
+          const segs = CASES[idx];
+          if (!segs.length) continue;
+          const x0 = c * STEP;
+          const y0 = r * STEP;
+          const pt = (e: number): [number, number] => {
+            if (e === 0) return [x0 + ((lv - v0) / (v1 - v0)) * STEP, y0];
+            if (e === 1) return [x0 + STEP, y0 + ((lv - v1) / (v2 - v1)) * STEP];
+            if (e === 2) return [x0 + ((lv - v3) / (v2 - v3)) * STEP, y0 + STEP];
+            return [x0, y0 + ((lv - v0) / (v3 - v0)) * STEP];
+          };
+          for (const [e1, e2] of segs) {
+            const [ax, ay] = pt(e1);
+            const [bx, by] = pt(e2);
+            octx.moveTo(ax, ay);
+            octx.lineTo(bx, by);
+          }
+        }
+      }
+      octx.stroke();
+    }
+  }
+
+  // Gradient descent on the (new) landscape from the marker's current position.
+  function descend(bs: Bump[]) {
+    const pts = [{ ...ball }];
+    let { x, y } = ball;
+    const h = 1;
+    for (let i = 0; i < 45; i++) {
+      const gx = (field(bs, x + h, y) - field(bs, x - h, y)) / (2 * h);
+      const gy = (field(bs, x, y + h) - field(bs, x, y - h)) / (2 * h);
+      let dx = -gx * 500;
+      let dy = -gy * 500;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.15) break;
+      if (len > 6) {
+        dx = (dx / len) * 6;
+        dy = (dy / len) * 6;
+      }
+      const nx = Math.max(20, Math.min(W - 20, x + dx));
+      const ny = Math.max(20, Math.min(H - 20, y + dy));
+      if (inPanel(nx, ny)) break;
+      x = nx;
+      y = ny;
+      pts.push({ x, y });
+    }
+    return pts;
+  }
+
+  function resize() {
+    const rect = canvas.getBoundingClientRect();
+    const oldW = W;
+    const oldH = H;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = rect.width;
+    H = rect.height;
+    for (const c of [canvas, off]) {
+      c.width = W * dpr;
+      c.height = H * dpr;
+    }
+    if (oldW && oldH) {
+      const sx = W / oldW;
+      const sy = H / oldH;
+      const scale = (p: { x: number; y: number }) => ({ x: p.x * sx, y: p.y * sy });
+      ball = scale(ball);
+      trail = trail.map(scale);
+      path = path.map(scale);
+    } else {
+      for (let i = 0; i < 40; i++) {
+        ball = { x: W * rand(0.05, 0.95), y: H * rand(0.08, 0.92) };
+        if (!inPanel(ball.x, ball.y)) break;
+      }
+    }
+    renderContours(current);
+    composite();
+  }
+
+  function composite() {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(off, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // trail
+    if (trail.length > 1) {
+      for (let i = 1; i < trail.length; i++) {
+        ctx.strokeStyle = `rgba(${ORANGE}, ${(i / trail.length) * 0.55})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(trail[i - 1].x, trail[i - 1].y);
+        ctx.lineTo(trail[i].x, trail[i].y);
+        ctx.stroke();
+      }
+    }
+    // marker
+    const pulse = (Math.sin(performance.now() / 400) + 1) / 2;
+    ctx.strokeStyle = `rgba(${ORANGE}, ${0.25 + pulse * 0.35})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, 9 + pulse * 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.save();
+    ctx.shadowColor = `rgba(${ORANGE}, 0.9)`;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = `rgba(${ORANGE}, 0.95)`;
+    ctx.beginPath();
+    ctx.arc(ball.x, ball.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.font = "11px ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillStyle = `rgba(${ORANGE}, 0.85)`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText("θ", ball.x + 10, ball.y - 10);
+  }
+
+  function frame(now: number) {
+    if (visible) {
+      if (morphStart >= 0) {
+        const p = Math.min(1, (now - morphStart) / MORPH);
+        const e = ease(p);
+        current = lerpBumps(from, to, e);
+        renderContours(current);
+        // move the marker along its descent path
+        if (path.length) {
+          const idx = Math.min(path.length - 1, Math.floor(e * (path.length - 1)));
+          ball = path[idx];
+          for (let i = lastTrailIdx + 1; i <= idx; i++) trail.push(path[i]);
+          lastTrailIdx = idx;
+          if (trail.length > 220) trail = trail.slice(-220);
+        }
+        if (p >= 1) morphStart = -1;
+      }
+      composite();
+    }
+    requestAnimationFrame(frame);
+  }
+
+  window.addEventListener("nn:backprop", () => {
+    from = current;
+    to = makeLandscape();
+    path = descend(to);
+    lastTrailIdx = 0;
+    if (reduceMotion) {
+      current = to;
+      ball = path[path.length - 1];
+      renderContours(current);
+      composite();
+    } else {
+      morphStart = performance.now();
+    }
+  });
+
+  new ResizeObserver(resize).observe(canvas);
+  new IntersectionObserver(([e]) => (visible = e.isIntersecting)).observe(canvas);
+  if (!reduceMotion) requestAnimationFrame(frame);
+</script>

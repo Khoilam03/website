@@ -1,0 +1,262 @@
+---
+// Decorative statistics charts for the About section background.
+// Generated at build time from seeded random data, so they are static SVG (no JS).
+// Themes: variation (distribution, σ bands, IQR, confidence interval) and
+// model output (predicted vs. actual, residuals, train/validation loss).
+
+// ── Seeded random helpers ──────────────────────────────────
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rnd = mulberry32(7);
+const normal = () => {
+  let u = 0;
+  while (!u) u = rnd();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rnd());
+};
+const mean = (a: number[]) => a.reduce((s, v) => s + v, 0) / a.length;
+const std = (a: number[]) => {
+  const m = mean(a);
+  return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1));
+};
+const quantile = (sorted: number[], q: number) => {
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos);
+  return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)] - sorted[lo]) * (pos - lo);
+};
+const f = (n: number, d = 2) => n.toFixed(d);
+const pathOf = (pts: [number, number][]) => pts.map(([x, y], i) => `${i ? "L" : "M"}${f(x, 1)},${f(y, 1)}`).join("");
+
+// Shared panel size (inner plot area)
+const PW = 300;
+const PH = 160;
+
+// ── A. Residual distribution: histogram + normal curve + σ bands ──
+const residuals = Array.from({ length: 500 }, () => normal());
+const rMu = mean(residuals);
+const rSd = std(residuals);
+const BINS = 14;
+const lo = -3.5;
+const hi = 3.5;
+const bw = (hi - lo) / BINS;
+const counts = Array(BINS).fill(0);
+residuals.forEach((r) => {
+  const b = Math.floor((r - lo) / bw);
+  if (b >= 0 && b < BINS) counts[b]++;
+});
+const pdf = (x: number) => Math.exp(-((x - rMu) ** 2) / (2 * rSd * rSd)) / (rSd * Math.sqrt(2 * Math.PI));
+const expectedPeak = residuals.length * bw * pdf(rMu);
+const histMax = Math.max(...counts, expectedPeak) * 1.1;
+const hx = (v: number) => ((v - lo) / (hi - lo)) * PW;
+const hy = (c: number) => PH - (c / histMax) * PH;
+const histBars = counts.map((c, i) => ({ x: hx(lo + i * bw) + 1, w: (PW / BINS) - 2, y: hy(c), h: PH - hy(c) }));
+const curve = pathOf(Array.from({ length: 71 }, (_, i) => {
+  const x = lo + (i / 70) * (hi - lo);
+  return [hx(x), hy(residuals.length * bw * pdf(x))];
+}));
+const sigmaLines = [-2, -1, 0, 1, 2].map((k) => ({
+  x: hx(rMu + k * rSd),
+  label: k === 0 ? "μ" : `${k > 0 ? "+" : "−"}${Math.abs(k)}σ`,
+  main: k === 0,
+}));
+
+// ── B. Predicted vs. actual with residual lines ──
+const pts = Array.from({ length: 55 }, () => {
+  const actual = 0.08 + rnd() * 0.84;
+  return { actual, pred: Math.min(0.98, Math.max(0.02, actual + normal() * 0.07)) };
+});
+const aMean = mean(pts.map((p) => p.actual));
+const ssRes = pts.reduce((s, p) => s + (p.actual - p.pred) ** 2, 0);
+const ssTot = pts.reduce((s, p) => s + (p.actual - aMean) ** 2, 0);
+const r2 = 1 - ssRes / ssTot;
+const bx = (v: number) => v * PH; // square plot PH × PH
+const by = (v: number) => PH - v * PH;
+
+// ── C. Box plots: feature spread by segment ──
+const segments = [
+  { name: "A", mu: 0.42, sd: 0.07 },
+  { name: "B", mu: 0.55, sd: 0.15 },
+  { name: "C", mu: 0.48, sd: 0.04 },
+  { name: "D", mu: 0.66, sd: 0.11 },
+].map((s) => {
+  const vals = Array.from({ length: 60 }, () => s.mu + normal() * s.sd).sort((a, b) => a - b);
+  // a couple of tail values so outliers appear
+  vals.push(s.mu + s.sd * (3 + rnd()));
+  vals.sort((a, b) => a - b);
+  const q1 = quantile(vals, 0.25);
+  const med = quantile(vals, 0.5);
+  const q3 = quantile(vals, 0.75);
+  const iqr = q3 - q1;
+  const inside = vals.filter((v) => v >= q1 - 1.5 * iqr && v <= q3 + 1.5 * iqr);
+  return {
+    ...s,
+    q1,
+    med,
+    q3,
+    wLo: inside[0],
+    wHi: inside[inside.length - 1],
+    outliers: vals.filter((v) => v < q1 - 1.5 * iqr || v > q3 + 1.5 * iqr),
+  };
+});
+const cy = (v: number) => PH - Math.min(1, Math.max(0, v)) * PH;
+const slot = PW / segments.length;
+
+// ── D. Linear regression with 95% confidence band ──
+const xs = Array.from({ length: 48 }, () => rnd());
+const ys = xs.map((x) => 0.18 + 0.62 * x + normal() * 0.07);
+const xBar = mean(xs);
+const yBar = mean(ys);
+const sxx = xs.reduce((s, x) => s + (x - xBar) ** 2, 0);
+const b1 = xs.reduce((s, x, i) => s + (x - xBar) * (ys[i] - yBar), 0) / sxx;
+const b0 = yBar - b1 * xBar;
+const sRes = Math.sqrt(xs.reduce((s, x, i) => s + (ys[i] - (b0 + b1 * x)) ** 2, 0) / (xs.length - 2));
+const ci = (x: number) => 1.96 * sRes * Math.sqrt(1 / xs.length + (x - xBar) ** 2 / sxx);
+const dx = (v: number) => v * PW;
+const dy = (v: number) => PH - Math.min(1, Math.max(0, v)) * PH;
+const grid = Array.from({ length: 41 }, (_, i) => i / 40);
+const band =
+  pathOf(grid.map((x) => [dx(x), dy(b0 + b1 * x + ci(x))])) +
+  grid
+    .slice()
+    .reverse()
+    .map((x) => `L${f(dx(x), 1)},${f(dy(b0 + b1 * x - ci(x)), 1)}`)
+    .join("") +
+  "Z";
+
+// ── E. Train vs. validation loss (with early-stopping point) ──
+const EPOCHS = 40;
+const train = Array.from({ length: EPOCHS }, (_, e) => 1.1 * Math.exp(-e / 7) + 0.07 + Math.abs(normal()) * 0.012);
+const val = Array.from(
+  { length: EPOCHS },
+  (_, e) => 1.1 * Math.exp(-e / 8) + 0.16 + Math.max(0, e - 20) ** 1.3 * 0.006 + Math.abs(normal()) * 0.018,
+);
+const best = val.indexOf(Math.min(...val));
+const ex = (e: number) => (e / (EPOCHS - 1)) * PW;
+const ey = (v: number) => PH - (v / 1.3) * PH;
+
+// Colours (match the site's palette)
+const CYAN = "rgb(56 209 230)";
+const VIOLET = "rgb(167 139 250)";
+const INK = "rgb(148 163 184)"; // labels / axes
+---
+
+<div aria-hidden="true" class="about-charts pointer-events-none absolute inset-0 overflow-hidden">
+  <!-- A: residual distribution -->
+  <svg class="chart left-[2%] top-10" viewBox="-20 -40 340 236">
+    <text x="0" y="-22" class="title">Residual distribution</text>
+    <text x="0" y="-4" class="note">μ = {f(rMu)} · σ = {f(rSd)}</text>
+    <rect x={hx(rMu - rSd)} y="0" width={hx(rMu + rSd) - hx(rMu - rSd)} height={PH} fill={CYAN} opacity="0.07"></rect>
+    {histBars.map((b) => <rect x={b.x} y={b.y} width={b.w} height={b.h} rx="2" fill={CYAN} opacity="0.35" />)}
+    <path d={curve} fill="none" stroke={VIOLET} stroke-width="2"></path>
+    {
+      sigmaLines.map((s) => (
+        <g>
+          <line x1={s.x} x2={s.x} y1="0" y2={PH} stroke={INK} stroke-width="1" stroke-dasharray={s.main ? "" : "3 4"} opacity={s.main ? 0.6 : 0.4} />
+          <text x={s.x} y={PH + 16} text-anchor="middle" class="tick">{s.label}</text>
+        </g>
+      ))
+    }
+    <text x={(hx(rMu - rSd) + hx(rMu + rSd)) / 2} y="14" text-anchor="middle" class="note">68%</text>
+    <line x1="0" x2={PW} y1={PH} y2={PH} stroke={INK} opacity="0.4"></line>
+  </svg>
+
+  <!-- B: predicted vs actual -->
+  <svg class="chart right-[2%] top-10" viewBox="-60 -40 340 236">
+    <text x="0" y="-22" class="title">Predicted vs. actual</text>
+    <text x="8" y="14" class="note">R² = {f(r2)}</text>
+    <line x1="0" y1={PH} x2={PH} y2="0" stroke={INK} stroke-dasharray="4 4" opacity="0.5"></line>
+    {pts.map((p) => <line x1={bx(p.actual)} x2={bx(p.actual)} y1={by(p.actual)} y2={by(p.pred)} stroke={VIOLET} stroke-width="1.2" opacity="0.55" />)}
+    {pts.map((p) => <circle cx={bx(p.actual)} cy={by(p.pred)} r="3" fill={CYAN} opacity="0.75" />)}
+    <line x1="0" x2={PH} y1={PH} y2={PH} stroke={INK} opacity="0.4"></line>
+    <line x1="0" x2="0" y1="0" y2={PH} stroke={INK} opacity="0.4"></line>
+    <text x={PH / 2} y={PH + 18} text-anchor="middle" class="tick">actual y</text>
+    <text x="-12" y={PH / 2} text-anchor="middle" class="tick" transform={`rotate(-90 -12 ${PH / 2})`}>predicted ŷ</text>
+  </svg>
+
+  <!-- E: train vs validation loss -->
+  <svg class="chart hidden right-[2%] top-[38%] xl:block" viewBox="-20 -34 360 230">
+    <text x="0" y="-22" class="title">Train vs. validation loss</text>
+    <line x1={ex(best)} x2={ex(best)} y1="0" y2={PH} stroke={INK} stroke-dasharray="3 4" opacity="0.5"></line>
+    <text x={ex(best) + 5} y="12" class="note">early stop · epoch {best}</text>
+    <path d={pathOf(train.map((v, e) => [ex(e), ey(v)]))} fill="none" stroke={CYAN} stroke-width="2"></path>
+    <path d={pathOf(val.map((v, e) => [ex(e), ey(v)]))} fill="none" stroke={VIOLET} stroke-width="2"></path>
+    <text x={PW + 4} y={ey(train[EPOCHS - 1])} dominant-baseline="middle" class="tick">train</text>
+    <text x={PW + 4} y={ey(val[EPOCHS - 1])} dominant-baseline="middle" class="tick">val</text>
+    <line x1="0" x2={PW} y1={PH} y2={PH} stroke={INK} opacity="0.4"></line>
+    <text x={PW / 2} y={PH + 18} text-anchor="middle" class="tick">epoch</text>
+  </svg>
+
+  <!-- C: box plots -->
+  <svg class="chart hidden bottom-10 left-[2%] md:block" viewBox="-20 -40 340 236">
+    <text x="0" y="-22" class="title">Feature spread by segment</text>
+    <text x="0" y="-4" class="note">IQR · 1.5×IQR whiskers</text>
+    {
+      segments.map((s, i) => {
+        const cx = slot * i + slot / 2;
+        const w = slot * 0.42;
+        return (
+          <g>
+            <line x1={cx} x2={cx} y1={cy(s.wHi)} y2={cy(s.q3)} stroke={INK} opacity="0.6" />
+            <line x1={cx} x2={cx} y1={cy(s.q1)} y2={cy(s.wLo)} stroke={INK} opacity="0.6" />
+            <line x1={cx - w / 3} x2={cx + w / 3} y1={cy(s.wHi)} y2={cy(s.wHi)} stroke={INK} opacity="0.6" />
+            <line x1={cx - w / 3} x2={cx + w / 3} y1={cy(s.wLo)} y2={cy(s.wLo)} stroke={INK} opacity="0.6" />
+            <rect x={cx - w / 2} y={cy(s.q3)} width={w} height={cy(s.q1) - cy(s.q3)} rx="4" fill={CYAN} opacity="0.22" stroke={CYAN} stroke-opacity="0.7" />
+            <line x1={cx - w / 2} x2={cx + w / 2} y1={cy(s.med)} y2={cy(s.med)} stroke={VIOLET} stroke-width="2" />
+            {s.outliers.map((o) => <circle cx={cx} cy={cy(o)} r="3" fill="none" stroke={VIOLET} opacity="0.8" />)}
+            <text x={cx} y={PH + 16} text-anchor="middle" class="tick">{s.name}</text>
+          </g>
+        );
+      })
+    }
+    <line x1="0" x2={PW} y1={PH} y2={PH} stroke={INK} opacity="0.4"></line>
+  </svg>
+
+  <!-- D: regression + 95% CI -->
+  <svg class="chart hidden bottom-10 right-[2%] md:block" viewBox="-20 -40 340 236">
+    <text x="0" y="-22" class="title">Linear fit ± 95% CI</text>
+    <text x="0" y="-4" class="note">β₁ = {f(b1)} · σ̂ = {f(sRes)}</text>
+    <path d={band} fill={CYAN} opacity="0.13"></path>
+    {xs.map((x, i) => <circle cx={dx(x)} cy={dy(ys[i])} r="3" fill={INK} opacity="0.55" />)}
+    <line x1={dx(0)} y1={dy(b0)} x2={dx(1)} y2={dy(b0 + b1)} stroke={CYAN} stroke-width="2"></line>
+    <line x1="0" x2={PW} y1={PH} y2={PH} stroke={INK} opacity="0.4"></line>
+    <line x1="0" x2="0" y1="0" y2={PH} stroke={INK} opacity="0.4"></line>
+    <text x={PW / 2} y={PH + 18} text-anchor="middle" class="tick">feature x</text>
+  </svg>
+</div>
+
+<style>
+  .about-charts {
+    /* faint enough to read as texture behind the text */
+    opacity: 0.3;
+  }
+  .chart {
+    position: absolute;
+    width: 340px;
+    height: auto;
+    overflow: visible;
+  }
+  .title {
+    font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    fill: rgb(203 213 225);
+    letter-spacing: 0.04em;
+  }
+  .note,
+  .tick {
+    font: 11px ui-monospace, SFMono-Regular, Menlo, monospace;
+    fill: rgb(148 163 184);
+  }
+  @media (max-width: 767px) {
+    .about-charts {
+      opacity: 0.18;
+    }
+    .chart {
+      width: 240px;
+    }
+  }
+</style>

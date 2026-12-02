@@ -1,8 +1,6 @@
 ---
 import "../styles/global.css";
 import { site } from "../data/site";
-import NeuralNetBackground from "../components/NeuralNetBackground.astro";
-
 interface Props {
   title?: string;
   description?: string;
@@ -28,13 +26,6 @@ const { title = `${site.name} — ${site.role}`, description = site.description 
     <meta name="theme-color" content="#0f172a" />
   </head>
   <body>
-    <NeuralNetBackground />
-    <!-- Soft glow background -->
-    <div
-      aria-hidden="true"
-      class="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(60rem_40rem_at_70%_-10%,var(--color-accent-soft),transparent)]"
-    >
-    </div>
     <slot />
     <script>
       const observer = new IntersectionObserver(
