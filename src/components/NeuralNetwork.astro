@@ -33,9 +33,9 @@
   const BATCH = 8; // mini-batch size
   const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
   const LOSS_END = 0.5; // the progress target: training loss (cross-entropy)
-  const TRAIN_N = 300;
+  const TRAIN_N = 200;
   const TEST_N = 150;
-  const INPUTS = 5; // every input matters to the pattern (see PATTERNS)
+  const INPUTS = 2; // x₁, x₂ — the Experience map's two axes, so it shows the whole model
   const LABEL_NOISE = 0.1; // 10% of labels changed to another class, so the model can overfit
   const CLASSES = 3;
   // Class colours (validated colour-blind-safe set): blue, orange, aqua
@@ -58,46 +58,40 @@
       }),
     );
 
-  // ── Data: points with 5 inputs (each in −1…1) in three classes ─────
-  // Every pattern uses all five inputs, so every 2-D slice shows real structure.
+  // ── Data: 2-D points (x₁, x₂ in −1…1) in three classes ───
   // y is one-hot, e.g. class 2 → [0, 0, 1]
   type Sample = { x: number[]; y: number[] };
-  const ringR = (x: number[]) => Math.hypot(x[0] - 0.45 * x[2], x[1] - 0.45 * x[3]) - 0.25 * x[4];
-  const swirlAngle = (x: number[]) => Math.atan2(x[1], x[0]) + 1.6 * Math.hypot(...x);
-  const total = (x: number[]) => x.reduce((s, v) => s + v, 0);
-  // Class boundaries at the 1/3 and 2/3 quantiles, so the three classes are equally common.
-  function thirds(f: (x: number[]) => number) {
-    const v = Array.from({ length: 6000 }, () => f(Array.from({ length: INPUTS }, () => rand(-1, 1)))).sort((a, b) => a - b);
-    return [v[2000], v[4000]];
-  }
-  const ringQ = thirds(ringR);
-  const sumQ = thirds(total);
-  const PATTERNS: Record<string, (x: number[]) => number> = {
-    // rings in (x₁, x₂) whose centre moves with x₃, x₄ and whose size changes with x₅
-    rings: (x) => {
-      const r = ringR(x);
-      return r < ringQ[0] ? 0 : r < ringQ[1] ? 1 : 2;
+  const PATTERNS: Record<string, () => { x: number[]; c: number }> = {
+    // three interleaved spiral arms
+    spiral: () => {
+      const c = Math.floor(Math.random() * CLASSES);
+      const t = Math.random();
+      const r = 0.1 + 0.85 * t;
+      const a = (2 * Math.PI * c) / CLASSES + t * 1.6 * Math.PI + rand(-0.25, 0.25);
+      return { x: [r * Math.cos(a), r * Math.sin(a)], c };
     },
-    // three sectors in (x₁, x₂) that twist with the distance from the centre across all inputs
-    swirl: (x) => {
-      const a = swirlAngle(x);
+    // three concentric bands
+    rings: () => {
+      const x = [rand(-1, 1), rand(-1, 1)];
+      const r = Math.hypot(x[0], x[1]);
+      return { x, c: r < 0.45 ? 0 : r < 0.8 ? 1 : 2 };
+    },
+    // three sectors that twist with the radius
+    pinwheel: () => {
+      const x = [rand(-1, 1), rand(-1, 1)];
+      const a = Math.atan2(x[1], x[0]) + 2.2 * Math.hypot(x[0], x[1]);
       const t = ((a % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-      return Math.floor(t / ((2 * Math.PI) / CLASSES)) % CLASSES;
-    },
-    // diagonal bands along the sum of all five inputs
-    bands: (x) => {
-      const s = total(x);
-      return s < sumQ[0] ? 0 : s < sumQ[1] ? 1 : 2;
+      return { x, c: Math.floor(t / ((2 * Math.PI) / CLASSES)) % CLASSES };
     },
   };
-  let pattern = "rings";
+  let pattern = "spiral";
   const classOf = (s: Sample) => s.y.indexOf(1);
   function makeData(n: number): Sample[] {
     return Array.from({ length: n }, () => {
-      const x = Array.from({ length: INPUTS }, () => rand(-1, 1));
-      let c = PATTERNS[pattern](x);
+      const p = PATTERNS[pattern]();
+      let c = p.c;
       if (Math.random() < LABEL_NOISE) c = (c + 1 + Math.floor(Math.random() * (CLASSES - 1))) % CLASSES;
-      return { x, y: Array.from({ length: CLASSES }, (_, k) => (k === c ? 1 : 0)) };
+      return { x: p.x, y: Array.from({ length: CLASSES }, (_, k) => (k === c ? 1 : 0)) };
     });
   }
 
@@ -214,37 +208,24 @@
     window.dispatchEvent(new CustomEvent("nn:stats", { detail: stats }));
   }
 
-  // ── Prediction map (Experience section): a 2-D slice of the 5-D input space ──
-  // The visitor picks which two inputs are the axes; the other inputs are held at fixed values.
-  let predSlice = { ax: 0, ay: 1, held: Array(INPUTS).fill(0) as number[] };
-  window.addEventListener("pred:slice", (e) => {
-    predSlice = (e as CustomEvent<typeof predSlice>).detail;
-    emitBoundary();
-  });
-
+  // ── Prediction map (Experience section): the model's output over the whole input plane ──
   function emitBoundary() {
     const GX = 72;
     const GY = 48;
-    const { ax, ay, held } = predSlice;
     // values[(r * GX + c) * CLASSES + k] = probability of class k at grid point (c, r)
     const values = new Float32Array(GX * GY * CLASSES);
     for (let r = 0; r < GY; r++)
       for (let c = 0; c < GX; c++) {
-        const input = [...held];
-        input[ax] = -1 + (2 * c) / (GX - 1);
-        input[ay] = 1 - (2 * r) / (GY - 1);
-        const { m, logSum } = fastForward(input);
+        const { m, logSum } = fastForward([-1 + (2 * c) / (GX - 1), 1 - (2 * r) / (GY - 1)]);
         for (let k = 0; k < CLASSES; k++) values[(r * GX + c) * CLASSES + k] = Math.exp(bufs[L - 1][k] - m - logSum);
       }
-    // every point with all its inputs and its class: [x₁ … x₅, class]
-    const pts = (set: Sample[]) => set.map((s) => [...s.x, classOf(s)]);
+    // every point as [x₁, x₂, class]
+    const pts = (set: Sample[]) => set.map((s) => [s.x[0], s.x[1], classOf(s)]);
     const detail = {
       gx: GX,
       gy: GY,
       classes: CLASSES,
       colors: CLASS_RGB,
-      inputs: INPUTS,
-      slice: predSlice,
       values,
       train: pts(data),
       test: pts(test),
