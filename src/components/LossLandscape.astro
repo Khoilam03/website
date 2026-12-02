@@ -2,7 +2,7 @@
 // The loss landscape behind the hero: a REAL 2-D slice of the network's weight space.
 // The network ("nn:landscape") computes the true training loss on a plane through its current
 // weights, spanned by two directions the visitor chooses (two single weights, two random
-// directions, or the steepest-descent direction + a random one). Contours show that loss,
+// directions… see the slice picker). Contours show that loss,
 // the arrow is the model itself pointing downhill, and the trail is where training has taken
 // it on this slice. The terrain keeps shifting because training also moves the model in all
 // the directions the slice does not show. Dragging the arrow moves the model's weights.
@@ -23,14 +23,14 @@
   <span class="mr-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Loss slice</span>
   {
     [
-      { kind: "weights", label: "2 weights" },
-      { kind: "random", label: "random" },
-      { kind: "gradient", label: "gradient" },
+      { kind: "random-weights", label: "2 random weights" },
+      { kind: "moving-weights", label: "2 most-moving" },
+      { kind: "blend", label: "blend of all" },
     ].map((o) => (
       <button
         type="button"
         data-ls-kind={o.kind}
-        aria-pressed={o.kind === "weights" ? "true" : "false"}
+        aria-pressed={o.kind === "moving-weights" ? "true" : "false"}
         class="rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-1 font-semibold text-slate-300 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
       >
         {o.label}
@@ -57,7 +57,7 @@
     pos: { a: number; b: number };
     grad: { ga: number; gb: number };
     trail: { a: number; b: number }[];
-    kind: "weights" | "random" | "gradient";
+    kind: "random-weights" | "moving-weights" | "blend";
     labels: [string, string];
     loss: number;
   };
@@ -293,7 +293,7 @@
       easeStart = performance.now();
     }
     // axis captions: what this slice is
-    const weights = l.kind === "weights";
+    const weights = l.kind !== "blend";
     xCap.textContent = `← ${l.labels[0]} →`;
     yCap.textContent = `← ${l.labels[1]} →`;
     xCap.style.color = weights ? `rgb(${SLICE_RGB[0]})` : "";
@@ -310,7 +310,7 @@
     ),
   );
   document.querySelector<HTMLButtonElement>("[data-ls-new]")!.addEventListener("click", () =>
-    window.dispatchEvent(new CustomEvent("loss:slice", { detail: { kind: land?.kind ?? "weights" } })),
+    window.dispatchEvent(new CustomEvent("loss:slice", { detail: { kind: land?.kind ?? "moving-weights" } })),
   );
 
   function resize() {
