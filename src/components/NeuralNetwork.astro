@@ -67,6 +67,62 @@
   let cycles = 0;
   let resetPending = false;
 
+  // ── Statistics, published for the About section ("nn:stats") ──
+  const SAMPLES = 6;
+  let runNumber = 0;
+  let steps = 0; // gradient-descent updates in this run
+  let lossNow = 1;
+  let gradNorm = 0; // ‖∇L‖ for the sample shown in the animation
+  let stepSize = 0; // ‖ΔW‖ over the last animation frame (all its steps)
+  let lossHist: { step: number; loss: number }[] = [];
+  let stepHist: { step: number; size: number }[] = [];
+  const events: { time: number; text: string }[] = [];
+
+  const layerName = (l: number) => (l === 0 ? "the input layer" : `hidden layer ${l}`);
+  function logEvent(text: string) {
+    events.unshift({ time: Date.now(), text });
+    events.length = Math.min(events.length, 6);
+  }
+  function startRun(reason: string) {
+    runNumber++;
+    steps = 0;
+    lossNow = datasetLoss();
+    lossHist = [{ step: 0, loss: lossNow }];
+    stepHist = [];
+    gradNorm = 0;
+    stepSize = 0;
+    logEvent(`Run ${runNumber} started: ${reason}`);
+  }
+  function emitStats() {
+    const params = (counts: number[]) => counts.reduce((s, n, l) => (l ? s + n * counts[l - 1] + n : s), 0);
+    const onCounts = on.map((layer) => layer.filter(Boolean).length);
+    const stats = {
+      layers: LAYERS,
+      totalParams: params(LAYERS),
+      activeParams: params(onCounts),
+      neuronsOn: onCounts.reduce((a, b) => a + b, 0),
+      neuronsTotal: LAYERS.reduce((a, b) => a + b, 0),
+      lr: LR,
+      batch: 1,
+      stepsPerFrame: STEPS_PER_CYCLE,
+      samples: SAMPLES,
+      run: runNumber,
+      steps,
+      epoch: steps / SAMPLES,
+      loss: lossNow,
+      startLoss: runStartLoss,
+      target: LOSS_END,
+      progress: progressFrom(lossNow),
+      gradNorm,
+      stepSize,
+      lossHist,
+      stepHist,
+      events,
+    };
+    (window as unknown as { __nnStats: typeof stats }).__nnStats = stats;
+    window.dispatchEvent(new CustomEvent("nn:stats", { detail: stats }));
+  }
+
   function init(layers: number[]) {
     const sameShape = layers.join() === LAYERS.join();
     LAYERS = layers;
@@ -83,6 +139,7 @@
     }
     cycles = 0;
     resetPending = false;
+    startRun("new random data and weights");
   }
 
   function initWeights() {
@@ -106,9 +163,11 @@
     }
     cycles = 0;
     resetPending = false;
+    startRun("restarted from a new point picked on the map");
     startCycle();
     phase = "forward";
     phaseStart = performance.now();
+    emitStats();
   });
 
   function fwd(x: number[]) {
@@ -148,16 +207,17 @@
   function datasetLoss() {
     return data.reduce((sum, s) => sum + sampleLoss(s), 0) / data.length;
   }
-  function progress() {
-    const now = datasetLoss();
-    if (now >= runStartLoss) return 0;
-    return clamp01(Math.log(runStartLoss / now) / Math.log(runStartLoss / LOSS_END));
+  function progressFrom(loss: number) {
+    if (loss >= runStartLoss) return 0;
+    return clamp01(Math.log(runStartLoss / loss) / Math.log(runStartLoss / LOSS_END));
   }
+  const progress = () => progressFrom(datasetLoss());
 
   function startCycle() {
     if (resetPending) {
       init(LAYERS);
       emit("nn:reset", 0);
+      emitStats();
     }
     // The sample the animation shows: real forward pass, gradients and update.
     const s = data[sampleIdx++ % data.length];
@@ -172,6 +232,18 @@
       const a = fwd(t.x);
       apply(a, grads(a, t.y));
     }
+    steps += STEPS_PER_CYCLE;
+    let g2 = 0;
+    let d2 = 0;
+    for (let l = 0; l < W.length; l++)
+      for (let j = 0; j < W[l].length; j++)
+        for (let i = 0; i < W[l][j].length; i++) {
+          g2 += gradW[l][j][i] ** 2;
+          d2 += (W[l][j][i] - oldW[l][j][i]) ** 2;
+        }
+    gradNorm = Math.sqrt(g2);
+    stepSize = Math.sqrt(d2);
+    stepHist.push({ step: steps, size: stepSize });
 
     maxContrib = oldW.map((layer, l) =>
       Math.max(1e-6, ...layer.flatMap((row) => row.map((w, i) => Math.abs(w * acts[l][i])))),
@@ -209,6 +281,7 @@
       phase = "forward";
       phaseStart = performance.now();
       emit("nn:reset", 0);
+      emitStats();
     }
 
     const wide = cw >= 1024;
@@ -242,9 +315,18 @@
     else if (phase === "backward") {
       phase = "update";
       cycles++;
-      const p = progress();
-      if (p >= 1 || cycles >= MAX_CYCLES) resetPending = true;
+      lossNow = datasetLoss();
+      lossHist.push({ step: steps, loss: lossNow });
+      const p = progressFrom(lossNow);
+      if (p >= 1) {
+        resetPending = true;
+        logEvent(`Converged: loss fell below ${LOSS_END} after ${steps} steps`);
+      } else if (cycles >= MAX_CYCLES) {
+        resetPending = true;
+        logEvent(`Stopped after ${steps} steps without converging`);
+      }
       emit("nn:backprop", p);
+      emitStats();
     } else {
       startCycle();
       phase = "forward";
@@ -275,7 +357,11 @@
     const active = on[l].filter(Boolean).length;
     if (on[l][n] && active <= 1) return; // keep at least one neuron per layer
     on[l][n] = !on[l][n];
-    emit("nn:toggle", progress());
+    logEvent(`Switched ${on[l][n] ? "on" : "off"} neuron ${n + 1} in ${layerName(l)}`);
+    lossNow = datasetLoss();
+    lossHist.push({ step: steps, loss: lossNow });
+    emit("nn:toggle", progressFrom(lossNow));
+    emitStats();
   }
 
   canvas.addEventListener("pointermove", (e) => {
@@ -480,15 +566,15 @@
   function frame(now: number) {
     const dt = last ? now - last : 0;
     last = now;
-    if (!visible || dt > 100) phaseStart += dt; // freeze while hidden / after tab switch
-    if (visible) {
-      let t = now - phaseStart;
-      while (t >= dur(phase)) {
-        nextPhase(now);
-        t = 0;
-      }
-      draw(t);
+    // Keep training while scrolled away (the About section shows live stats);
+    // pause only while the tab is in the background.
+    if (dt > 100) phaseStart += dt;
+    let t = now - phaseStart;
+    while (t >= dur(phase)) {
+      nextPhase(now);
+      t = 0;
     }
+    if (visible) draw(t);
     requestAnimationFrame(frame);
   }
 

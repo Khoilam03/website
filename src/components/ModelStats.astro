@@ -1,0 +1,323 @@
+---
+// Live statistics for the neural network at the top of the page.
+// The network publishes a "nn:stats" event after every training update / toggle / restart
+// (and keeps the latest copy on window.__nnStats); this panel renders it.
+
+const tile = "rounded-xl border border-white/10 bg-slate-900/70 p-3 sm:p-4";
+const label = "text-[11px] font-bold uppercase tracking-widest text-slate-400";
+const value = "mt-2 font-mono text-lg font-semibold text-white sm:text-xl";
+const sub = "mt-1 text-xs leading-relaxed text-slate-400";
+---
+
+<div class="rounded-2xl border border-white/10 bg-slate-950/60 p-6 sm:p-8">
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="max-w-2xl">
+      <h3 class="text-xl font-bold text-white">The model at the top of this page</h3>
+      <p class="mt-2 text-sm leading-relaxed text-slate-300">
+        A real neural network is training in your browser right now. Switch neurons off by clicking them,
+        or drag the arrow on the map to restart from a new point, and watch these numbers respond.
+      </p>
+    </div>
+    <p class="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent-soft px-3 py-1 font-mono text-xs text-accent">
+      <span class="relative flex h-2 w-2">
+        <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60"></span>
+        <span class="relative inline-flex h-2 w-2 rounded-full bg-accent"></span>
+      </span>
+      training · run <span data-s="run">–</span>
+    </p>
+  </div>
+
+  <!-- Model -->
+  <h4 class="mt-8 mb-3 text-sm font-bold text-slate-200">Model</h4>
+  <dl class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class={tile}>
+      <dt class={label}>Architecture</dt>
+      <dd class="mt-2 font-mono text-base font-semibold text-white" data-s="arch">–</dd>
+      <dd class={sub}>Fully connected layers, tanh activation</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Parameters</dt>
+      <dd class={value} data-s="params">–</dd>
+      <dd class={sub} data-s="paramsSub">weights + biases</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Neurons on</dt>
+      <dd class={value} data-s="neurons">–</dd>
+      <dd class={sub}>Click a neuron at the top to switch it off</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Training data</dt>
+      <dd class={value} data-s="data">–</dd>
+      <dd class={sub} data-s="dataSub">synthetic regression task</dd>
+    </div>
+  </dl>
+
+  <!-- Method -->
+  <h4 class="mt-8 mb-3 text-sm font-bold text-slate-200">How it learns</h4>
+  <dl class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class={tile}>
+      <dt class={label}>Optimizer</dt>
+      <dd class={value}>SGD</dd>
+      <dd class={sub} data-s="optSub">Stochastic gradient descent</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Learning rate</dt>
+      <dd class={value} data-s="lr">–</dd>
+      <dd class={sub}>Each step moves the weights by this × the gradient</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Loss function</dt>
+      <dd class={value}>MSE</dd>
+      <dd class={sub}>½‖ŷ − y‖², averaged over the samples</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Gradients</dt>
+      <dd class={value}>Backprop</dd>
+      <dd class={sub}>Chain rule, layer by layer from output back to input</dd>
+    </div>
+  </dl>
+
+  <!-- Training now -->
+  <h4 class="mt-8 mb-3 text-sm font-bold text-slate-200">Training right now</h4>
+  <dl class="grid grid-cols-2 gap-3 lg:grid-cols-3">
+    <div class={tile}>
+      <dt class={label}>Epoch</dt>
+      <dd class={value} data-s="epoch">–</dd>
+      <dd class={sub}>Full passes over the training data</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Steps</dt>
+      <dd class={value} data-s="steps">–</dd>
+      <dd class={sub} data-s="stepsSub">weight updates this run</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Loss</dt>
+      <dd class={value} data-s="loss">–</dd>
+      <dd class={sub} data-s="lossSub">–</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Gradient size ‖∇L‖</dt>
+      <dd class={value} data-s="grad">–</dd>
+      <dd class={sub}>How steep the loss is for the sample being shown</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Step size ‖ΔW‖</dt>
+      <dd class={value} data-s="step">–</dd>
+      <dd class={sub}>How far the weights moved in the last frame</dd>
+    </div>
+    <div class={tile}>
+      <dt class={label}>Progress to target</dt>
+      <dd class={value} data-s="progress">–</dd>
+      <dd class="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+        <div data-s="bar" class="h-full w-0 rounded-full bg-accent transition-[width] duration-700"></div>
+      </dd>
+    </div>
+  </dl>
+
+  <!-- Charts -->
+  <div class="mt-8 grid gap-4 lg:grid-cols-2">
+    <figure class={tile}>
+      <figcaption class="flex items-baseline justify-between">
+        <span class="text-sm font-bold text-slate-200">Loss over training</span>
+        <span class="text-xs text-slate-400">log scale · dashed = target</span>
+      </figcaption>
+      <svg data-chart="loss" class="mt-3 block w-full touch-none" viewBox="0 0 420 160" role="img" aria-label="Loss over training"></svg>
+    </figure>
+    <figure class={tile}>
+      <figcaption class="flex items-baseline justify-between">
+        <span class="text-sm font-bold text-slate-200">Step size per frame</span>
+        <span class="text-xs text-slate-400">‖ΔW‖ · shrinks near a minimum</span>
+      </figcaption>
+      <svg data-chart="step" class="mt-3 block w-full touch-none" viewBox="0 0 420 160" role="img" aria-label="Step size per frame"></svg>
+    </figure>
+  </div>
+
+  <!-- Events -->
+  <div class="mt-8">
+    <h4 class="mb-3 text-sm font-bold text-slate-200">Recent events</h4>
+    <ol data-s="events" class="space-y-1.5 font-mono text-xs text-slate-300"></ol>
+  </div>
+</div>
+
+<script>
+  type Stats = {
+    layers: number[];
+    totalParams: number;
+    activeParams: number;
+    neuronsOn: number;
+    neuronsTotal: number;
+    lr: number;
+    batch: number;
+    stepsPerFrame: number;
+    samples: number;
+    run: number;
+    steps: number;
+    epoch: number;
+    loss: number;
+    startLoss: number;
+    target: number;
+    progress: number;
+    gradNorm: number;
+    stepSize: number;
+    lossHist: { step: number; loss: number }[];
+    stepHist: { step: number; size: number }[];
+    events: { time: number; text: string }[];
+  };
+
+  const CYAN = "rgb(56 209 230)";
+  const VIOLET = "rgb(167 139 250)";
+  const AXIS = "rgb(148 163 184 / 0.35)";
+  const INK = "rgb(148 163 184)";
+
+  const $ = (k: string) => document.querySelector<HTMLElement>(`[data-s="${k}"]`)!;
+  const set = (k: string, v: string) => {
+    const el = $(k);
+    if (el && el.textContent !== v) el.textContent = v;
+  };
+  const n0 = new Intl.NumberFormat("en-US");
+  const fmt = (v: number) => (v === 0 ? "0" : v < 0.001 ? v.toExponential(1) : v < 1 ? v.toFixed(4) : v.toFixed(2));
+
+  // ── Line chart (single series, crosshair tooltip on hover) ──
+  type Pt = { x: number; y: number };
+  type ChartOpts = { color: string; log?: boolean; target?: number; yFmt: (v: number) => string; name: string };
+  const charts = new Map<SVGSVGElement, { pts: Pt[]; opts: ChartOpts; hoverX: number | null }>();
+
+  function renderChart(svg: SVGSVGElement) {
+    const c = charts.get(svg)!;
+    const { pts, opts } = c;
+    const Wd = 420, Hd = 160, l = 48, r = 12, t = 10, b = 24;
+    const iw = Wd - l - r, ih = Hd - t - b;
+    if (pts.length < 2) {
+      svg.innerHTML = `<text x="${Wd / 2}" y="${Hd / 2}" text-anchor="middle" fill="${INK}" font-size="12">collecting data…</text>`;
+      return;
+    }
+    const xMax = Math.max(1, pts[pts.length - 1].x);
+    const ys = pts.map((p) => p.y).concat(opts.target !== undefined ? [opts.target] : []);
+    let y0: number, y1: number;
+    const tf = (v: number) => (opts.log ? Math.log10(Math.max(v, 1e-6)) : v);
+    if (opts.log) {
+      y0 = tf(Math.min(...ys) * 0.7);
+      y1 = tf(Math.max(...ys) * 1.4);
+    } else {
+      y0 = 0;
+      y1 = Math.max(...ys) * 1.15 || 1;
+    }
+    const X = (x: number) => l + (x / xMax) * iw;
+    const Y = (v: number) => t + ih - ((tf(v) - y0) / (y1 - y0)) * ih;
+
+    let s = "";
+    // recessive grid + y ticks (round powers of ten on a log scale)
+    let ticks: number[] = [];
+    if (opts.log) {
+      for (let e = Math.ceil(y0); e <= Math.floor(y1); e++) ticks.push(e);
+      if (ticks.length < 2) ticks = [y0, (y0 + y1) / 2, y1];
+    } else {
+      ticks = [0, 1, 2, 3].map((k) => y0 + ((y1 - y0) * k) / 3);
+    }
+    s += `<line x1="${l}" x2="${Wd - r}" y1="${t + ih}" y2="${t + ih}" stroke="${AXIS}" stroke-width="1"/>`;
+    for (const tv of ticks) {
+      const v = opts.log ? 10 ** tv : tv;
+      const yy = t + ih - ((tv - y0) / (y1 - y0)) * ih;
+      const txt = opts.log ? String(Number(v.toPrecision(2))) : opts.yFmt(v);
+      if (yy < t + ih - 0.5) s += `<line x1="${l}" x2="${Wd - r}" y1="${yy}" y2="${yy}" stroke="${AXIS}" stroke-width="1" stroke-dasharray="2 4"/>`;
+      s += `<text x="${l - 6}" y="${yy + 4}" text-anchor="end" fill="${INK}" font-size="10" font-family="ui-monospace,monospace">${txt}</text>`;
+    }
+    // x ticks
+    s += `<text x="${l}" y="${Hd - 6}" fill="${INK}" font-size="10" font-family="ui-monospace,monospace">0</text>`;
+    s += `<text x="${Wd - r}" y="${Hd - 6}" text-anchor="end" fill="${INK}" font-size="10" font-family="ui-monospace,monospace">${n0.format(xMax)} steps</text>`;
+    // target
+    if (opts.target !== undefined) {
+      const ty = Y(opts.target);
+      s += `<line x1="${l}" x2="${Wd - r}" y1="${ty}" y2="${ty}" stroke="${INK}" stroke-width="1" stroke-dasharray="5 4" opacity="0.8"/>`;
+      s += `<text x="${Wd - r}" y="${ty - 5}" text-anchor="end" fill="${INK}" font-size="10">target</text>`;
+    }
+    // the series
+    const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
+    s += `<path d="${d}" fill="none" stroke="${opts.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    const last = pts[pts.length - 1];
+    s += `<circle cx="${X(last.x)}" cy="${Y(last.y)}" r="4" fill="${opts.color}" stroke="rgb(15 23 42)" stroke-width="2"/>`;
+
+    // hover crosshair + tooltip
+    if (c.hoverX !== null) {
+      const hx = c.hoverX;
+      let best = pts[0];
+      for (const p of pts) if (Math.abs(X(p.x) - hx) < Math.abs(X(best.x) - hx)) best = p;
+      const bx = X(best.x), by = Y(best.y);
+      s += `<line x1="${bx}" x2="${bx}" y1="${t}" y2="${t + ih}" stroke="${INK}" stroke-width="1" opacity="0.6"/>`;
+      s += `<circle cx="${bx}" cy="${by}" r="5" fill="${opts.color}" stroke="rgb(15 23 42)" stroke-width="2"/>`;
+      const label = `${opts.name} ${opts.yFmt(best.y)} · step ${n0.format(best.x)}`;
+      const w = label.length * 6.2 + 14;
+      const tx = Math.min(Math.max(bx - w / 2, l), Wd - r - w);
+      const ty = Math.max(by - 34, 2);
+      s += `<rect x="${tx}" y="${ty}" width="${w}" height="22" rx="5" fill="rgb(2 6 23)" stroke="${AXIS}"/>`;
+      s += `<text x="${tx + 7}" y="${ty + 15}" fill="white" font-size="11" font-family="ui-monospace,monospace">${label}</text>`;
+    }
+    // generous hit target
+    s += `<rect x="${l}" y="0" width="${iw}" height="${Hd}" fill="transparent"/>`;
+    svg.innerHTML = s;
+    svg.setAttribute("aria-label", `${opts.name}: latest ${opts.yFmt(last.y)} at step ${last.x}`);
+  }
+
+  function setupChart(name: string, opts: ChartOpts) {
+    const svg = document.querySelector<SVGSVGElement>(`[data-chart="${name}"]`)!;
+    charts.set(svg, { pts: [], opts, hoverX: null });
+    svg.addEventListener("pointermove", (e) => {
+      const r = svg.getBoundingClientRect();
+      charts.get(svg)!.hoverX = ((e.clientX - r.left) / r.width) * 420;
+      renderChart(svg);
+    });
+    svg.addEventListener("pointerleave", () => {
+      charts.get(svg)!.hoverX = null;
+      renderChart(svg);
+    });
+    return svg;
+  }
+
+  const lossChart = setupChart("loss", { color: CYAN, log: true, target: 0.01, yFmt: fmt, name: "loss" });
+  const stepChart = setupChart("step", { color: VIOLET, yFmt: (v) => v.toFixed(2), name: "‖ΔW‖" });
+
+  // ── Render stats ─────────────────────────────────────────
+  const ago = (t: number) => {
+    const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+    return s < 60 ? `${s}s ago` : `${Math.floor(s / 60)}m ${s % 60}s ago`;
+  };
+
+  function render(st: Stats) {
+    set("run", String(st.run));
+    set("arch", st.layers.join(" → "));
+    set("params", n0.format(st.totalParams));
+    set(
+      "paramsSub",
+      st.activeParams === st.totalParams
+        ? "weights + biases, all in use"
+        : `${n0.format(st.activeParams)} in use (some neurons are off)`,
+    );
+    set("neurons", `${st.neuronsOn} / ${st.neuronsTotal}`);
+    set("data", `${st.samples} samples`);
+    set("dataSub", `${st.layers[0]} inputs → ${st.layers[st.layers.length - 1]} outputs, synthetic regression task`);
+    set("optSub", `Stochastic gradient descent, batch size ${st.batch}`);
+    set("lr", String(st.lr));
+    set("epoch", st.epoch.toFixed(1));
+    set("steps", n0.format(st.steps));
+    set("stepsSub", `Weight updates this run, ${st.stepsPerFrame} per animation frame`);
+    set("loss", fmt(st.loss));
+    set("lossSub", `Started at ${fmt(st.startLoss)} · target below ${st.target}`);
+    set("grad", st.gradNorm ? st.gradNorm.toFixed(3) : "–");
+    set("step", st.stepSize ? st.stepSize.toFixed(3) : "–");
+    set("progress", `${Math.round(st.progress * 100)}%`);
+    $("bar").style.width = `${Math.round(st.progress * 100)}%`;
+
+    charts.get(lossChart)!.pts = st.lossHist.map((p) => ({ x: p.step, y: p.loss }));
+    charts.get(stepChart)!.pts = st.stepHist.map((p) => ({ x: p.step, y: p.size }));
+    renderChart(lossChart);
+    renderChart(stepChart);
+
+    $("events").innerHTML = st.events
+      .map((e) => `<li class="flex gap-3"><span class="w-20 shrink-0 text-slate-500">${ago(e.time)}</span><span>${e.text}</span></li>`)
+      .join("");
+  }
+
+  window.addEventListener("nn:stats", (e) => render((e as CustomEvent<Stats>).detail));
+  const initial = (window as unknown as { __nnStats?: Stats }).__nnStats;
+  if (initial) render(initial);
+</script>
