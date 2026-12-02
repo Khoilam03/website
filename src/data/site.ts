@@ -13,7 +13,7 @@ export const site = {
   email: "khoi.lam1123@gmail.com",
   phone: "+1 (346) 454-1995",
   resumeUrl: "/Khoi-Lam-Resume.pdf", // file lives in /public. Leave empty to hide.
-  availableForWork: true,
+  availableForWork: false,
 
   // Add your profiles here, e.g. { label: "GitHub", url: "https://github.com/..." }
   socials: [

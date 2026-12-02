@@ -78,7 +78,7 @@
   let stepHist: { step: number; size: number }[] = [];
   const events: { time: number; text: string }[] = [];
 
-  const layerName = (l: number) => (l === 0 ? "the input layer" : `hidden layer ${l}`);
+  const layerName = (l: number) => (l === 0 ? "input" : `hidden ${l}`);
   function logEvent(text: string) {
     events.unshift({ time: Date.now(), text });
     events.length = Math.min(events.length, 6);
@@ -91,7 +91,7 @@
     stepHist = [];
     gradNorm = 0;
     stepSize = 0;
-    logEvent(`Run ${runNumber} started: ${reason}`);
+    logEvent(`Run ${runNumber} · ${reason}`);
   }
   function emitStats() {
     const params = (counts: number[]) => counts.reduce((s, n, l) => (l ? s + n * counts[l - 1] + n : s), 0);
@@ -139,7 +139,7 @@
     }
     cycles = 0;
     resetPending = false;
-    startRun("new random data and weights");
+    startRun("new data");
   }
 
   function initWeights() {
@@ -163,7 +163,7 @@
     }
     cycles = 0;
     resetPending = false;
-    startRun("restarted from a new point picked on the map");
+    startRun("new start on the map");
     startCycle();
     phase = "forward";
     phaseStart = performance.now();
@@ -320,10 +320,10 @@
       const p = progressFrom(lossNow);
       if (p >= 1) {
         resetPending = true;
-        logEvent(`Converged: loss fell below ${LOSS_END} after ${steps} steps`);
+        logEvent(`Converged · ${steps} steps`);
       } else if (cycles >= MAX_CYCLES) {
         resetPending = true;
-        logEvent(`Stopped after ${steps} steps without converging`);
+        logEvent(`Stopped · ${steps} steps`);
       }
       emit("nn:backprop", p);
       emitStats();
@@ -357,7 +357,7 @@
     const active = on[l].filter(Boolean).length;
     if (on[l][n] && active <= 1) return; // keep at least one neuron per layer
     on[l][n] = !on[l][n];
-    logEvent(`Switched ${on[l][n] ? "on" : "off"} neuron ${n + 1} in ${layerName(l)}`);
+    logEvent(`Neuron ${n + 1} ${on[l][n] ? "on" : "off"} · ${layerName(l)}`);
     lossNow = datasetLoss();
     lossHist.push({ step: steps, loss: lossNow });
     emit("nn:toggle", progressFrom(lossNow));

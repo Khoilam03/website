@@ -77,7 +77,25 @@ const year = new Date().getFullYear();
 
     <!-- ── About: statistics charts in the background ── -->
     <section id="about" class="relative overflow-hidden border-t border-white/5 bg-[#131d33] py-28">
-      <div class="reveal relative mx-auto max-w-5xl px-6">
+      <!-- Live model stats: span the whole section, barely visible behind the content -->
+      <div data-about-stats inert class="pointer-events-none absolute inset-0 select-none opacity-[0.12] transition-opacity duration-700">
+        <ModelStats />
+      </div>
+
+      <div class="pointer-events-none relative mx-auto max-w-5xl px-6">
+        <!-- Toggle: hide the About content to see the live model stats behind it -->
+        <button
+          type="button"
+          data-about-toggle
+          aria-pressed="false"
+          class="pointer-events-auto absolute -top-20 right-6 z-20 inline-flex items-center gap-2 rounded-full border border-white/15 bg-slate-900/80 px-3.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-accent hover:text-accent"
+        >
+          <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" /></svg>
+          <span data-about-label>Hide the about page</span>
+        </button>
+
+        <div>
+          <div data-about-content class="reveal pointer-events-auto relative">
         <SectionHeading index="01" title="About" />
         <div class="grid gap-12 md:grid-cols-[3fr_2fr]">
           <div class="space-y-4 text-lg font-semibold leading-relaxed text-slate-50 [text-shadow:0_1px_10px_rgb(15_23_42_/_0.95)]">
@@ -129,8 +147,7 @@ const year = new Date().getFullYear();
           }
         </div>
 
-        <div class="mt-16">
-          <ModelStats />
+          </div>
         </div>
       </div>
     </section>
@@ -293,4 +310,24 @@ const year = new Date().getFullYear();
       </ul>
     </div>
   </footer>
+  <script>
+    // About ↔ live model: hide the About content to bring the model stats forward.
+    const btn = document.querySelector<HTMLButtonElement>("[data-about-toggle]")!;
+    const stats = document.querySelector<HTMLElement>("[data-about-stats]")!;
+    const content = document.querySelector<HTMLElement>("[data-about-content]")!;
+    const label = btn.querySelector<HTMLElement>("[data-about-label]")!;
+
+    btn.addEventListener("click", () => {
+      const show = btn.getAttribute("aria-pressed") !== "true";
+      btn.setAttribute("aria-pressed", String(show));
+      label.textContent = show ? "Show the about page" : "Hide the about page";
+      stats.style.opacity = show ? "1" : "";
+      stats.style.pointerEvents = show ? "auto" : "";
+      stats.style.userSelect = show ? "auto" : "";
+      stats.inert = !show;
+      content.style.opacity = show ? "0" : "";
+      content.style.pointerEvents = show ? "none" : "";
+      content.inert = show;
+    });
+  </script>
 </Layout>
