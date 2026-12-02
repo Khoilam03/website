@@ -309,7 +309,9 @@
   window.addEventListener("nn:toggle", (e) => {
     const d = (e as CustomEvent<NNDetail>).detail;
     mask = d.mask ?? "";
+    // Training restarted for the new architecture: back to the starting point.
     progress = d.progress;
+    shown = d.progress;
     setTruth(landscapeFor(base, mask));
     morphTo(truth, 1200);
   });

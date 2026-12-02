@@ -91,6 +91,7 @@ const tiles: { key: string; label: string }[] = [
     stepSize: number;
     lossHist: { step: number; loss: number }[];
     stepHist: { step: number; size: number }[];
+    restarts?: number[];
     events: { time: number; text: string }[];
   };
 
@@ -110,7 +111,7 @@ const tiles: { key: string; label: string }[] = [
   // ── Line chart (single series, crosshair tooltip on hover) ──
   type Pt = { x: number; y: number };
   type ChartOpts = { color: string; log?: boolean; target?: number; yFmt: (v: number) => string; name: string };
-  const charts = new Map<SVGSVGElement, { pts: Pt[]; opts: ChartOpts; hoverX: number | null }>();
+  const charts = new Map<SVGSVGElement, { pts: Pt[]; opts: ChartOpts; hoverX: number | null; marks: number[] }>();
 
   function renderChart(svg: SVGSVGElement) {
     const c = charts.get(svg)!;
@@ -163,6 +164,13 @@ const tiles: { key: string; label: string }[] = [
       s += `<line x1="${l}" x2="${Wd - r}" y1="${ty}" y2="${ty}" stroke="${INK}" stroke-width="1" stroke-dasharray="5 4" opacity="0.8"/>`;
       s += `<text x="${Wd - r}" y="${ty - 5}" text-anchor="end" fill="${INK}" font-size="10">target</text>`;
     }
+    // restarts (arrow moved / neuron toggled): faint vertical markers
+    for (const m of c.marks) {
+      if (m <= 0 || m > xMax) continue;
+      const mx = X(m);
+      s += `<line x1="${mx}" x2="${mx}" y1="${t}" y2="${t + ih}" stroke="rgb(251 146 60)" stroke-width="1" stroke-dasharray="3 3" opacity="0.55"/>`;
+      s += `<text x="${mx + 4}" y="${t + 10}" fill="rgb(251 146 60)" font-size="10" opacity="0.8">restart</text>`;
+    }
     const d = pts.map((p, i) => `${i ? "L" : "M"}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join("");
     s += `<path d="${d}" fill="none" stroke="${opts.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
     const last = pts[pts.length - 1];
@@ -189,7 +197,7 @@ const tiles: { key: string; label: string }[] = [
 
   function setupChart(name: string, opts: ChartOpts) {
     const svg = document.querySelector<SVGSVGElement>(`[data-chart="${name}"]`)!;
-    charts.set(svg, { pts: [], opts, hoverX: null });
+    charts.set(svg, { pts: [], opts, hoverX: null, marks: [] });
     svg.addEventListener("pointermove", (e) => {
       charts.get(svg)!.hoverX = e.clientX - svg.getBoundingClientRect().left;
       renderChart(svg);
@@ -232,6 +240,8 @@ const tiles: { key: string; label: string }[] = [
 
     charts.get(lossChart)!.pts = st.lossHist.map((p) => ({ x: p.step, y: p.loss }));
     charts.get(stepChart)!.pts = st.stepHist.map((p) => ({ x: p.step, y: p.size }));
+    charts.get(lossChart)!.marks = st.restarts ?? [];
+    charts.get(stepChart)!.marks = st.restarts ?? [];
     renderChart(lossChart);
     renderChart(stepChart);
 
