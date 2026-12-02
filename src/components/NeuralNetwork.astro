@@ -32,14 +32,19 @@
   const LR = 0.1; // same with or without dropout, so comparisons are fair
   const BATCH = 8; // mini-batch size
   const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
-  const LOSS_END = 0.4; // the map's target: training loss (cross-entropy)
+  const LOSS_END = 0.5; // the progress target: training loss (cross-entropy)
   const MAX_CYCLES = 30; // then a new run with new data
-  const TRAIN_N = 90;
+  const TRAIN_N = 200;
   const TEST_N = 150;
+  // 5 inputs. x₁ and x₂ carry the pattern; the others are there to be discovered by slicing:
+  const INPUTS = 5;
+  const INPUT_HINTS = ["pattern", "pattern", "noisy copy of x₁", "noisy mix of x₁ and x₂", "pure noise"];
   const LABEL_NOISE = 0.1; // 10% of labels changed to another class, so the model can overfit
   const CLASSES = 3;
   // Class colours (validated colour-blind-safe set): blue, orange, aqua
   const CLASS_RGB = ["51, 140, 237", "231, 102, 36", "0, 168, 136"];
+  // The two weights of a "2 weights" loss-map slice: yellow (weight a) and pink (weight b)
+  const SLICE_RGB = ["250, 204, 21", "236, 72, 153"];
 
   const canvas = document.getElementById("nn-canvas") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
@@ -86,12 +91,15 @@
   };
   let pattern = "spiral";
   const classOf = (s: Sample) => s.y.indexOf(1);
+  const clip = (v: number) => Math.max(-1, Math.min(1, v));
   function makeData(n: number): Sample[] {
     return Array.from({ length: n }, () => {
       const p = PATTERNS[pattern]();
       let c = p.c;
       if (Math.random() < LABEL_NOISE) c = (c + 1 + Math.floor(Math.random() * (CLASSES - 1))) % CLASSES;
-      return { x: p.x, y: Array.from({ length: CLASSES }, (_, k) => (k === c ? 1 : 0)) };
+      const [x1, x2] = p.x;
+      const x = [x1, x2, clip(x1 + rand(-0.35, 0.35)), clip((x1 + x2) / 2 + rand(-0.35, 0.35)), rand(-1, 1)];
+      return { x, y: Array.from({ length: CLASSES }, (_, k) => (k === c ? 1 : 0)) };
     });
   }
 
@@ -182,6 +190,7 @@
       testSamples: TEST_N,
       pattern,
       classes: CLASSES,
+      inputs: INPUTS,
       labelNoise: LABEL_NOISE,
       dropout,
       dropped: droppedNow,
@@ -207,25 +216,38 @@
     window.dispatchEvent(new CustomEvent("nn:stats", { detail: stats }));
   }
 
-  // The model's prediction over the whole plane (for the Experience section's plot).
+  // ── Prediction map (Experience section): a 2-D slice of the 5-D input space ──
+  // The visitor picks which two inputs are the axes; the other inputs are held at fixed values.
+  let predSlice = { ax: 0, ay: 1, held: Array(INPUTS).fill(0) as number[] };
+  window.addEventListener("pred:slice", (e) => {
+    predSlice = (e as CustomEvent<typeof predSlice>).detail;
+    emitBoundary();
+  });
+
   function emitBoundary() {
     const GX = 72;
     const GY = 48;
+    const { ax, ay, held } = predSlice;
     // values[(r * GX + c) * CLASSES + k] = probability of class k at grid point (c, r)
     const values = new Float32Array(GX * GY * CLASSES);
     for (let r = 0; r < GY; r++)
       for (let c = 0; c < GX; c++) {
-        const x = -1 + (2 * c) / (GX - 1);
-        const y = 1 - (2 * r) / (GY - 1);
-        const p = fwd([x, y])[L - 1];
-        for (let k = 0; k < CLASSES; k++) values[(r * GX + c) * CLASSES + k] = p[k];
+        const input = [...held];
+        input[ax] = -1 + (2 * c) / (GX - 1);
+        input[ay] = 1 - (2 * r) / (GY - 1);
+        const { m, logSum } = fastForward(input);
+        for (let k = 0; k < CLASSES; k++) values[(r * GX + c) * CLASSES + k] = Math.exp(bufs[L - 1][k] - m - logSum);
       }
-    const pts = (set: Sample[]) => set.map((s) => [s.x[0], s.x[1], classOf(s)]);
+    // every point with all its inputs and its class: [x₁ … x₅, class]
+    const pts = (set: Sample[]) => set.map((s) => [...s.x, classOf(s)]);
     const detail = {
       gx: GX,
       gy: GY,
       classes: CLASSES,
       colors: CLASS_RGB,
+      inputs: INPUTS,
+      hints: INPUT_HINTS,
+      slice: predSlice,
       values,
       train: pts(data),
       test: pts(test),
@@ -252,6 +274,7 @@
     resetPending = false;
     reachedTarget = false;
     startRun(`${pattern} data`);
+    chooseSlice(sliceKind);
   }
 
   // Xavier/Glorot-style uniform initialisation; biases start at 0.
@@ -279,13 +302,267 @@
     phase = "forward";
     phaseStart = performance.now();
     emitBoundary();
+    chooseSlice(sliceKind);
   }
 
-  // The visitor dragged the arrow to a new spot on the map: that is a new starting point
-  // in weight space, so restart training from there (same data and neurons, same landscape).
-  window.addEventListener("map:drop", () => {
-    restartTraining("new start on the map");
+  // ── Loss landscape (first page): a real 2-D slice of weight space ──────────
+  // The map is the true training loss on a plane through the current weights θ, spanned by
+  // two directions d1, d2 in weight space: loss(θ + a·d1 + b·d2). The visitor picks the slice:
+  //   "weights"  — d1, d2 are two single connections; every other weight stays frozen
+  //   "random"   — two random directions through all weights (filter-normalised, Li et al. 2018)
+  //   "gradient" — the steepest-descent direction plus a random direction
+  // Coordinates (a, b) are measured from where the weights were when the slice was chosen.
+  type Dir = { w: number[][][]; b: number[][] };
+  type SliceKind = "weights" | "random" | "gradient";
+  const LS_GX = 40;
+  const LS_GY = 24;
+  const LS_SAMPLES = 40; // training points the map's loss is measured on
+  let sliceKind: SliceKind = "weights";
+  let d1: Dir | null = null;
+  let d2: Dir | null = null;
+  let sliceWeights: { l: number; j: number; i: number }[] = [];
+  let anchorW: number[][][] = [];
+  let anchorB: number[][] = [];
+  let view = { a0: -1, a1: 1, b0: -1, b1: 1 };
+  let trail: { a: number; b: number }[] = [];
+  let lsJob: { values: Float32Array; row: number; pos: { a: number; b: number } } | null = null;
+
+  const gauss = () => Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
+  const zeroDir = (): Dir => ({ w: W.map((l) => l.map((r) => r.map(() => 0))), b: B.map((b) => b.map(() => 0)) });
+  function dot(x: Dir, y: Dir) {
+    let s = 0;
+    for (let l = 0; l < x.w.length; l++)
+      for (let j = 0; j < x.w[l].length; j++) {
+        for (let i = 0; i < x.w[l][j].length; i++) s += x.w[l][j][i] * y.w[l][j][i];
+        s += x.b[l][j] * y.b[l][j];
+      }
+    return s;
+  }
+  function scaleDir(x: Dir, k: number) {
+    for (let l = 0; l < x.w.length; l++)
+      for (let j = 0; j < x.w[l].length; j++) {
+        for (let i = 0; i < x.w[l][j].length; i++) x.w[l][j][i] *= k;
+        x.b[l][j] *= k;
+      }
+  }
+  // Each neuron's incoming direction gets the same size as that neuron's own weights.
+  function randomDir(): Dir {
+    const d = zeroDir();
+    for (let l = 0; l < W.length; l++)
+      for (let j = 0; j < W[l].length; j++) {
+        let n = 0;
+        let nw = 0;
+        for (let i = 0; i < W[l][j].length; i++) {
+          d.w[l][j][i] = gauss();
+          n += d.w[l][j][i] ** 2;
+          nw += W[l][j][i] ** 2;
+        }
+        const k = Math.sqrt(nw / (n || 1));
+        for (let i = 0; i < W[l][j].length; i++) d.w[l][j][i] *= k;
+      }
+    return d;
+  }
+  // Steepest descent (−gradient of the loss on the map's training points), sized like the weights.
+  function gradientDir(): Dir {
+    const g = zeroDir();
+    for (const s of data.slice(0, LS_SAMPLES)) {
+      const a = fwd(s.x);
+      const d = grads(a, s.y);
+      for (let l = 0; l < W.length; l++)
+        for (let j = 0; j < W[l].length; j++) {
+          for (let i = 0; i < W[l][j].length; i++) g.w[l][j][i] -= d[l + 1][j] * a[l][i];
+          g.b[l][j] -= d[l + 1][j];
+        }
+    }
+    let nw = 0;
+    for (const l of W) for (const r of l) for (const v of r) nw += v * v;
+    scaleDir(g, Math.sqrt(nw / (dot(g, g) || 1)));
+    return g;
+  }
+  function orthogonalize(x: Dir, against: Dir) {
+    const before = Math.sqrt(dot(x, x));
+    const k = dot(x, against) / (dot(against, against) || 1);
+    for (let l = 0; l < x.w.length; l++)
+      for (let j = 0; j < x.w[l].length; j++) {
+        for (let i = 0; i < x.w[l][j].length; i++) x.w[l][j][i] -= k * against.w[l][j][i];
+        x.b[l][j] -= k * against.b[l][j];
+      }
+    scaleDir(x, before / (Math.sqrt(dot(x, x)) || 1));
+  }
+  // Move the weights by ka·d1 + kb·d2 (in place).
+  function shift(ka: number, kb: number) {
+    if (!d1 || !d2) return;
+    for (let l = 0; l < W.length; l++)
+      for (let j = 0; j < W[l].length; j++) {
+        for (let i = 0; i < W[l][j].length; i++) W[l][j][i] += ka * d1.w[l][j][i] + kb * d2.w[l][j][i];
+        B[l][j] += ka * d1.b[l][j] + kb * d2.b[l][j];
+      }
+  }
+
+  function chooseSlice(kind: SliceKind) {
+    sliceKind = kind;
+    anchorW = W.map((l) => l.map((r) => [...r]));
+    anchorB = B.map((b) => [...b]);
+    if (kind === "weights") {
+      // two live connections that matter right now (large gradient), from different layers
+      const edges: { l: number; j: number; i: number; g: number }[] = [];
+      const haveGrad = gradW.length === W.length;
+      for (let l = 0; l < W.length; l++)
+        for (let j = 0; j < W[l].length; j++)
+          for (let i = 0; i < W[l][j].length; i++)
+            if (on[l][i] && on[l + 1][j])
+              edges.push({ l, j, i, g: haveGrad ? Math.abs(gradW[l]?.[j]?.[i] ?? 0) : Math.random() });
+      edges.sort((p, q) => q.g - p.g);
+      const top = edges.slice(0, Math.max(8, Math.floor(edges.length * 0.25)));
+      const first = top[Math.floor(Math.random() * top.length)];
+      const others = top.filter((e) => e.l !== first.l);
+      const second = (others.length ? others : top.filter((e) => e !== first))[Math.floor(Math.random() * (others.length || top.length - 1))];
+      sliceWeights = [first, second];
+      d1 = zeroDir();
+      d2 = zeroDir();
+      d1.w[first.l][first.j][first.i] = 1;
+      d2.w[second.l][second.j][second.i] = 1;
+    } else {
+      sliceWeights = [];
+      d1 = kind === "gradient" ? gradientDir() : randomDir();
+      d2 = randomDir();
+      orthogonalize(d2, d1);
+    }
+    const R = kind === "weights" ? 2.5 : 0.6;
+    view = { a0: -R, a1: R, b0: -R, b1: R };
+    trail = [];
+    startLandscape();
+  }
+
+  // Where the current weights sit on the slice: least-squares projection of θ − anchor onto d1, d2.
+  function slicePos() {
+    if (!d1 || !d2) return { a: 0, b: 0 };
+    let p1 = 0, p2 = 0, g11 = 0, g12 = 0, g22 = 0;
+    for (let l = 0; l < W.length; l++)
+      for (let j = 0; j < W[l].length; j++) {
+        for (let i = 0; i < W[l][j].length; i++) {
+          const dl = W[l][j][i] - anchorW[l][j][i];
+          const u = d1.w[l][j][i], v = d2.w[l][j][i];
+          p1 += dl * u; p2 += dl * v; g11 += u * u; g12 += u * v; g22 += v * v;
+        }
+        const db = B[l][j] - anchorB[l][j];
+        const u = d1.b[l][j], v = d2.b[l][j];
+        p1 += db * u; p2 += db * v; g11 += u * u; g12 += u * v; g22 += v * v;
+      }
+    const det = g11 * g22 - g12 * g12 || 1;
+    return { a: (p1 * g22 - p2 * g12) / det, b: (p2 * g11 - p1 * g12) / det };
+  }
+
+  // Fast loss for the map: mean cross-entropy on the first LS_SAMPLES training points,
+  // all neurons that are switched on, no dropout. No allocations in the inner loop.
+  let bufs: Float64Array[] = [];
+  // Allocation-free forward pass (no dropout). Leaves the output logits in bufs[L − 1] and
+  // returns log(Σ exp(logit − max)) and the max, so callers can get probabilities / log-loss.
+  function fastForward(x: number[]) {
+    if (bufs.length !== L || bufs.some((b, l) => b.length !== LAYERS[l])) bufs = LAYERS.map((n) => new Float64Array(n));
+    for (let i = 0; i < LAYERS[0]; i++) bufs[0][i] = on[0][i] ? x[i] : 0;
+    for (let l = 0; l < L - 1; l++) {
+      const prev = bufs[l], out = bufs[l + 1], Wl = W[l], Bl = B[l], last = l + 1 === L - 1;
+      for (let j = 0; j < out.length; j++) {
+        let z = Bl[j];
+        const row = Wl[j];
+        for (let i = 0; i < prev.length; i++) z += row[i] * prev[i];
+        out[j] = last ? z : on[l + 1][j] ? Math.tanh(z) : 0;
+      }
+    }
+    const o = bufs[L - 1];
+    let m = -Infinity;
+    for (let k = 0; k < o.length; k++) m = Math.max(m, o[k]);
+    let sum = 0;
+    for (let k = 0; k < o.length; k++) sum += Math.exp(o[k] - m);
+    return { m, logSum: Math.log(sum) };
+  }
+  // Mean cross-entropy on the first LS_SAMPLES training points (the loss map's measure).
+  function fastLoss() {
+    let total = 0;
+    const n = Math.min(LS_SAMPLES, data.length);
+    for (let s = 0; s < n; s++) {
+      const { m, logSum } = fastForward(data[s].x);
+      total += -(bufs[L - 1][classOf(data[s])] - m - logSum);
+    }
+    return total / n;
+  }
+  function lossAt(da: number, db: number) {
+    shift(da, db);
+    const v = fastLoss();
+    shift(-da, -db);
+    return v;
+  }
+
+  // Schedule a fresh map for where the model is now (computed a row per frame).
+  function startLandscape() {
+    if (!d1 || !d2) return;
+    const pos = slicePos();
+    const w = view.a1 - view.a0;
+    const h = view.b1 - view.b0;
+    if (pos.a < view.a0 + 0.12 * w || pos.a > view.a1 - 0.12 * w || pos.b < view.b0 + 0.12 * h || pos.b > view.b1 - 0.12 * h) {
+      view = { a0: pos.a - w / 2, a1: pos.a + w / 2, b0: pos.b - h / 2, b1: pos.b + h / 2 }; // re-centre
+    }
+    trail.push(pos);
+    if (trail.length > 300) trail.shift();
+    lsJob = { values: new Float32Array(LS_GX * LS_GY), row: 0, pos };
+  }
+  function stepLandscape() {
+    if (!lsJob) return;
+    const { values, pos } = lsJob;
+    const r = lsJob.row++;
+    const b = view.b1 - (r / (LS_GY - 1)) * (view.b1 - view.b0);
+    for (let c = 0; c < LS_GX; c++) {
+      const a = view.a0 + (c / (LS_GX - 1)) * (view.a1 - view.a0);
+      values[r * LS_GX + c] = lossAt(a - pos.a, b - pos.b);
+    }
+    if (lsJob.row >= LS_GY) {
+      lsJob = null;
+      emitLandscape(values, pos);
+    }
+  }
+  function sliceLabels(): [string, string] {
+    if (sliceKind === "weights")
+      return sliceWeights.map((e, k) => `weight ${"ab"[k]} · layer ${e.l + 1}→${e.l + 2}`) as [string, string];
+    if (sliceKind === "gradient") return ["steepest-descent direction", "random direction"];
+    return ["random direction 1", "random direction 2"];
+  }
+  function emitLandscape(values: Float32Array, pos: { a: number; b: number }) {
+    const eps = sliceKind === "weights" ? 0.05 : 0.01;
+    const detail = {
+      gx: LS_GX,
+      gy: LS_GY,
+      values,
+      view: { ...view },
+      pos,
+      grad: {
+        ga: (lossAt(eps, 0) - lossAt(-eps, 0)) / (2 * eps),
+        gb: (lossAt(0, eps) - lossAt(0, -eps)) / (2 * eps),
+      },
+      trail: [...trail],
+      kind: sliceKind,
+      labels: sliceLabels(),
+      loss: fastLoss(),
+    };
+    (window as unknown as { __nnLandscape: typeof detail }).__nnLandscape = detail;
+    window.dispatchEvent(new CustomEvent("nn:landscape", { detail }));
+  }
+
+  // The visitor picked a slice (or asked for a new one of the same kind).
+  window.addEventListener("loss:slice", (e) => chooseSlice((e as CustomEvent<{ kind: SliceKind }>).detail.kind));
+
+  // The visitor dragged the arrow to a spot on the map: move the weights there (within the
+  // slice) and keep training from that point.
+  window.addEventListener("map:drop", (e) => {
+    const { a, b } = (e as CustomEvent<{ a: number; b: number }>).detail;
+    const pos = slicePos();
+    shift(a - pos.a, b - pos.b);
+    restarts.push(steps);
+    record();
+    logEvent("Moved on the map");
+    startLandscape();
     emitStats();
+    emitBoundary();
   });
 
   // The visitor changed the dropout rate in the About section: retrain from the top.
@@ -376,10 +653,13 @@
     let loss = 0;
     let correct = 0;
     for (const s of set) {
-      const p = fwd(s.x)[L - 1];
+      const { m, logSum } = fastForward(s.x);
+      const o = bufs[L - 1];
       const c = classOf(s);
-      loss -= Math.log(Math.max(p[c], 1e-7));
-      if (p.indexOf(Math.max(...p)) === c) correct++;
+      loss -= o[c] - m - logSum;
+      let best = 0;
+      for (let k = 1; k < o.length; k++) if (o[k] > o[best]) best = k;
+      if (best === c) correct++;
     }
     return { loss: loss / set.length, acc: correct / set.length };
   }
@@ -434,10 +714,10 @@
   let pos: { x: number; y: number }[][] = [];
 
   function layersFor(width: number) {
-    // 2 inputs (x, y) → hidden layers → 3 outputs (probability of each class)
-    if (width < 640) return [2, 8, 10, 8, 3];
-    if (width < 1024) return [2, 10, 13, 13, 10, 3];
-    return [2, 12, 16, 18, 16, 12, 3];
+    // 5 inputs → hidden layers → 3 outputs (probability of each class)
+    if (width < 640) return [INPUTS, 8, 10, 8, 3];
+    if (width < 1024) return [INPUTS, 10, 13, 13, 10, 3];
+    return [INPUTS, 12, 16, 18, 16, 12, 3];
   }
 
   function layout() {
@@ -504,6 +784,7 @@
       emit("nn:backprop", p);
       emitStats();
       emitBoundary();
+      startLandscape();
     } else {
       startCycle();
       phase = "forward";
@@ -630,6 +911,25 @@
           }
         }
       }
+    }
+
+    // The two connections the loss map is a slice of (when the slice is "2 weights")
+    if (sliceKind === "weights") {
+      sliceWeights.forEach((e, k) => {
+        const a = pos[e.l]?.[e.i];
+        const b = pos[e.l + 1]?.[e.j];
+        if (!a || !b) return;
+        ctx.save();
+        ctx.strokeStyle = `rgb(${SLICE_RGB[k]})`;
+        ctx.shadowColor = `rgb(${SLICE_RGB[k]})`;
+        ctx.shadowBlur = 10;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+        ctx.restore();
+      });
     }
 
     // Signals travelling along the strongest connections
@@ -797,7 +1097,10 @@
       nextPhase(now);
       t = 0;
     }
-    if (visible) draw(t);
+    if (visible) {
+      stepLandscape(); // one row of the loss map per frame
+      draw(t);
+    }
     requestAnimationFrame(frame);
   }
 

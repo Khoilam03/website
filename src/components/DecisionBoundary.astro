@@ -1,40 +1,62 @@
 ---
-// The classifier from the top of the page, drawn over its data. Each area is shaded in the
-// colour of the class the model predicts there (stronger = more confident); bright lines are
-// the decision boundaries (where the predicted class changes). A switch shows either the
-// training points or the test points on top of the same prediction map.
-// Listens for "nn:boundary" (latest copy on window.__nnBoundary) and eases between updates.
+// The classifier from the top of the page, drawn as a 2-D SLICE of its 5-D input space.
+// The visitor picks which two inputs are the axes; the other inputs are held at values set
+// with sliders. Areas are shaded in the colour of the class the model predicts there
+// (stronger = more confident); bright lines are decision boundaries. Data points fade with
+// their distance from the slice in the hidden inputs, so you can see which points actually
+// lie near this slice. A switch shows training points or test points.
+// Listens for "nn:boundary" (latest copy on window.__nnBoundary); sends "pred:slice".
 ---
 
 <div class="absolute inset-0">
   <canvas data-db-canvas aria-hidden="true" class="absolute inset-0 h-full w-full"></canvas>
-  <div class="absolute left-6 top-44 flex items-center gap-2 text-xs sm:left-10" role="group" aria-label="Points shown on the map">
-    {
-      [
-        { key: "train", label: "Train data" },
-        { key: "test", label: "Test data" },
-      ].map((o) => (
-        <button
-          type="button"
-          data-db-set={o.key}
-          aria-pressed={o.key === "train" ? "true" : "false"}
-          class="rounded-full border border-white/15 bg-slate-950/70 px-3 py-1 font-semibold text-slate-200 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
-        >
-          {o.label}
-        </button>
-      ))
-    }
+  <div class="absolute left-6 top-44 flex max-w-[calc(100%-3rem)] flex-col gap-2.5 rounded-xl bg-slate-950/70 p-3 text-xs text-slate-200 sm:left-10">
+    <div class="flex items-center gap-2" role="group" aria-label="Points shown on the map">
+      {
+        [
+          { key: "train", label: "Train data" },
+          { key: "test", label: "Test data" },
+        ].map((o) => (
+          <button
+            type="button"
+            data-db-set={o.key}
+            aria-pressed={o.key === "train" ? "true" : "false"}
+            class="rounded-full border border-white/15 px-3 py-1 font-semibold transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
+          >
+            {o.label}
+          </button>
+        ))
+      }
+    </div>
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <label class="flex items-center gap-2">
+        <span class="font-bold uppercase tracking-widest text-[10px] text-slate-400">X axis</span>
+        <select data-db-axis="x" class="rounded-md border border-white/15 bg-slate-900 px-2 py-1 font-mono text-slate-100"></select>
+      </label>
+      <label class="flex items-center gap-2">
+        <span class="font-bold uppercase tracking-widest text-[10px] text-slate-400">Y axis</span>
+        <select data-db-axis="y" class="rounded-md border border-white/15 bg-slate-900 px-2 py-1 font-mono text-slate-100"></select>
+      </label>
+    </div>
+    <div class="flex flex-col gap-1.5">
+      <span class="font-bold uppercase tracking-widest text-[10px] text-slate-400">Slice at</span>
+      <div data-db-held class="flex flex-col gap-1.5"></div>
+    </div>
   </div>
 </div>
 
 <script>
+  type Slice = { ax: number; ay: number; held: number[] };
   type Boundary = {
     gx: number;
     gy: number;
     classes: number;
     colors: string[]; // "r, g, b" per class
+    inputs: number;
+    hints: string[];
+    slice: Slice;
     values: Float32Array; // [(r * gx + c) * classes + k] = probability of class k
-    train: number[][]; // [x, y, class]
+    train: number[][]; // [x₁ … x₅, class]
     test: number[][];
     pattern: string;
     trainAcc: number;
@@ -42,21 +64,27 @@
   };
 
   const EASE_MS = 700;
+  const SUB = ["₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈"];
   const canvas = document.querySelector<HTMLCanvasElement>("[data-db-canvas]")!;
   const ctx = canvas.getContext("2d")!;
   const heat = document.createElement("canvas");
   const hctx = heat.getContext("2d")!;
+  const selX = document.querySelector<HTMLSelectElement>("[data-db-axis=x]")!;
+  const selY = document.querySelector<HTMLSelectElement>("[data-db-axis=y]")!;
+  const heldBox = document.querySelector<HTMLElement>("[data-db-held]")!;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let W = 0;
   let H = 0;
   let dpr = 1;
   let target: Boundary | null = null;
-  let shown: Float32Array | null = null; // probabilities currently drawn (ease toward target)
+  let shown: Float32Array | null = null;
   let from: Float32Array | null = null;
   let easeStart = 0;
   let animating = false;
   let view: "train" | "test" = "train";
+  let slice: Slice = { ax: 0, ay: 1, held: [0, 0, 0, 0, 0] };
+  let controlsBuilt = false;
 
   // Edges: 0 top, 1 right, 2 bottom, 3 left. Corner bits: 8 tl, 4 tr, 2 br, 1 bl.
   const CASES: number[][][] = [
@@ -66,6 +94,7 @@
 
   const px = (x: number) => Math.min(W - 8, Math.max(8, ((x + 1) / 2) * W));
   const py = (y: number) => Math.min(H - 8, Math.max(8, ((1 - y) / 2) * H));
+  const name = (i: number) => `x${SUB[i]}`;
 
   function draw() {
     if (!target || !shown) return;
@@ -81,7 +110,7 @@
     for (let i = 0; i < gx * gy; i++) {
       let best = 0;
       for (let k = 1; k < K; k++) if (shown[i * K + k] > shown[i * K + best]) best = k;
-      const conf = (shown[i * K + best] - 1 / K) / (1 - 1 / K); // 0 = undecided, 1 = certain
+      const conf = (shown[i * K + best] - 1 / K) / (1 - 1 / K);
       img.data[i * 4] = rgb[best][0];
       img.data[i * 4 + 1] = rgb[best][1];
       img.data[i * 4 + 2] = rgb[best][2];
@@ -94,7 +123,7 @@
     // 2. decision boundaries: for each class, the contour where it stops being the top class
     const cx = (c: number) => (c / (gx - 1)) * W;
     const cy = (r: number) => (r / (gy - 1)) * H;
-    const margin = new Float32Array(gx * gy); // p_k − (best other p)
+    const margin = new Float32Array(gx * gy);
     ctx.beginPath();
     for (let k = 0; k < K; k++) {
       for (let i = 0; i < gx * gy; i++) {
@@ -130,27 +159,35 @@
     ctx.stroke();
     ctx.restore();
 
-    // 3. data: training points as filled dots, or test points as rings
-    const col = (c: number) => `rgb(${target!.colors[c]})`;
-    if (view === "test") {
-      for (const [x, y, c] of target.test) {
-        ctx.strokeStyle = col(c);
+    // 3. data, projected onto the two axes; faded by distance from the slice in the other inputs
+    const { ax, ay, held } = target.slice;
+    const nearness = (p: number[]) => {
+      let d2 = 0;
+      for (let i = 0; i < target!.inputs; i++) if (i !== ax && i !== ay) d2 += (p[i] - held[i]) ** 2;
+      return 0.12 + 0.88 * Math.exp(-d2 / (2 * 0.35 * 0.35));
+    };
+    const set = view === "test" ? target.test : target.train;
+    for (const p of set) {
+      const c = p[target.inputs];
+      const alpha = nearness(p);
+      ctx.globalAlpha = alpha;
+      if (view === "test") {
+        ctx.strokeStyle = `rgb(${target.colors[c]})`;
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(px(x), py(y), 5, 0, Math.PI * 2);
+        ctx.arc(px(p[ax]), py(p[ay]), 5, 0, Math.PI * 2);
         ctx.stroke();
-      }
-    } else {
-      for (const [x, y, c] of target.train) {
-        ctx.fillStyle = col(c);
+      } else {
+        ctx.fillStyle = `rgb(${target.colors[c]})`;
         ctx.strokeStyle = "rgb(15,23,42)";
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(px(x), py(y), 5.5, 0, Math.PI * 2);
+        ctx.arc(px(p[ax]), py(p[ay]), 5.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
   }
 
   function frame(now: number) {
@@ -163,8 +200,70 @@
     else animating = false;
   }
 
+  // ── Slice controls ───────────────────────────────────────
+  function sendSlice() {
+    window.dispatchEvent(new CustomEvent("pred:slice", { detail: { ax: slice.ax, ay: slice.ay, held: [...slice.held] } }));
+  }
+  function buildHeldSliders(b: Boundary) {
+    heldBox.innerHTML = "";
+    for (let i = 0; i < b.inputs; i++) {
+      if (i === slice.ax || i === slice.ay) continue;
+      const row = document.createElement("label");
+      row.className = "flex items-center gap-2";
+      row.innerHTML =
+        `<span class="w-6 font-mono text-slate-100">${name(i)}</span>` +
+        `<input type="range" min="-1" max="1" step="0.05" value="${slice.held[i]}" class="w-32 accent-[rgb(56_209_230)]" aria-label="Value of ${name(i)} for this slice">` +
+        `<span class="w-10 text-right font-mono text-slate-300">${slice.held[i].toFixed(2)}</span>` +
+        `<span class="text-slate-500">${b.hints[i]}</span>`;
+      const input = row.querySelector("input")!;
+      const out = row.querySelectorAll("span")[1];
+      input.addEventListener("input", () => {
+        slice.held[i] = Number(input.value);
+        out.textContent = slice.held[i].toFixed(2);
+        sendSlice();
+      });
+      heldBox.appendChild(row);
+    }
+  }
+  function buildControls(b: Boundary) {
+    slice = { ax: b.slice.ax, ay: b.slice.ay, held: [...b.slice.held] };
+    for (const sel of [selX, selY]) {
+      sel.innerHTML = "";
+      for (let i = 0; i < b.inputs; i++) {
+        const o = document.createElement("option");
+        o.value = String(i);
+        o.textContent = `${name(i)} · ${b.hints[i]}`;
+        sel.appendChild(o);
+      }
+    }
+    selX.value = String(slice.ax);
+    selY.value = String(slice.ay);
+    buildHeldSliders(b);
+    controlsBuilt = true;
+  }
+  function onAxisChange(which: "x" | "y") {
+    let ax = Number(selX.value);
+    let ay = Number(selY.value);
+    if (ax === ay) {
+      // swap so the two axes are always different inputs
+      if (which === "x") ay = slice.ax;
+      else ax = slice.ay;
+      selX.value = String(ax);
+      selY.value = String(ay);
+    }
+    slice.ax = ax;
+    slice.ay = ay;
+    if (target) buildHeldSliders(target);
+    sendSlice();
+  }
+  selX.addEventListener("change", () => onAxisChange("x"));
+  selY.addEventListener("change", () => onAxisChange("y"));
+
   function update(b: Boundary) {
-    const sameGrid = target && shown && shown.length === b.values.length;
+    if (!controlsBuilt) buildControls(b);
+    const sameGrid =
+      target && shown && shown.length === b.values.length &&
+      target.slice.ax === b.slice.ax && target.slice.ay === b.slice.ay;
     target = b;
     if (!sameGrid || reduceMotion) {
       shown = Float32Array.from(b.values);

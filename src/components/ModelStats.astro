@@ -122,6 +122,7 @@ const legend = [
     testSamples: number;
     pattern: string;
     classes?: number;
+    inputs?: number;
     labelNoise: number;
     dropout: number;
     dropped: number;
@@ -305,7 +306,7 @@ const legend = [
     set("params", st.activeParams === st.totalParams ? n0.format(st.totalParams) : `${n0.format(st.activeParams)} / ${n0.format(st.totalParams)}`);
     set("neurons", `${st.neuronsOn} / ${st.neuronsTotal}`);
     set("task", `${st.pattern} · ${st.classes ?? 3} classes`);
-    set("data", `${st.samples} train · ${st.testSamples} test`);
+    set("data", `${st.inputs ?? 2} inputs · ${st.samples} train · ${st.testSamples} test`);
     set("opt", `SGD · batch ${st.batch}`);
     set("lr", String(st.lr));
     set("fn", "tanh · softmax · CE");
