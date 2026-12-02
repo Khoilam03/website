@@ -11,6 +11,9 @@ export const site = {
   description:
     "Khoi Lam — data and AI professional working across analytics, forecasting, machine learning, and AI-enabled applications.",
   email: "khoi.lam1123@gmail.com",
+  // Free access key from https://web3forms.com (enter your email there; the key arrives by email).
+  // Leave empty and the contact form falls back to opening the visitor's email app.
+  contactFormKey: "",
   resumeUrl: "/Khoi-Lam-Resume.pdf", // file lives in /public. Leave empty to hide.
   availableForWork: false,
 
