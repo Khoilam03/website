@@ -96,18 +96,18 @@ const year = new Date().getFullYear();
           </div>
           <div class="space-y-8">
             <div>
-              <h3 class="mb-4 text-sm font-bold uppercase tracking-widest text-slate-200">Education</h3>
+              <h3 class="mb-4 text-base font-bold uppercase tracking-widest text-slate-200">Education</h3>
               <ul class="space-y-4">
                 {
                   site.education.map((e) => (
-                    <li class="flex items-start gap-4 rounded-xl border border-white/10 bg-slate-900/80 p-4 backdrop-blur-sm">
-                      <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1.5 shadow-lg shadow-black/30">
+                    <li class="flex items-center gap-5 rounded-2xl border border-white/10 bg-slate-900/80 p-5 backdrop-blur-sm">
+                      <div class="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-2 shadow-lg shadow-black/30">
                         <img src={e.logo} alt={`${e.school} logo`} class="h-full w-full object-contain" loading="lazy" />
                       </div>
                       <div>
-                        <p class="font-semibold text-white">{e.school}</p>
-                        <p class="text-sm font-medium text-slate-200">{e.degree}</p>
-                        <p class="mt-1 font-mono text-xs text-slate-400">
+                        <p class="text-lg font-bold text-white">{e.school}</p>
+                        <p class="text-[15px] font-medium text-slate-200">{e.degree}</p>
+                        <p class="mt-1 font-mono text-sm text-slate-400">
                           {e.period}
                           {e.note && <span class="text-accent"> · {e.note}</span>}
                         </p>
@@ -120,17 +120,17 @@ const year = new Date().getFullYear();
             {
               site.certifications.length > 0 && (
                 <div>
-                  <h3 class="mb-3 text-sm font-bold uppercase tracking-widest text-slate-200">Certifications</h3>
+                  <h3 class="mb-4 text-base font-bold uppercase tracking-widest text-slate-200">Certifications</h3>
                   <ul class="space-y-3">
                     {
                       site.certifications.map((c) => (
-                        <li class="flex items-center gap-4 rounded-xl border border-white/10 bg-slate-900/80 p-4 backdrop-blur-sm">
-                          <div class="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-white p-1.5 shadow-lg shadow-black/30">
+                        <li class="flex items-center gap-5 rounded-2xl border border-white/10 bg-slate-900/80 p-5 backdrop-blur-sm">
+                          <div class="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white p-2 shadow-lg shadow-black/30">
                             <img src={c.logo} alt={`${c.issuer} logo`} class="h-full w-full object-contain" loading="lazy" />
                           </div>
                           <div>
-                            <p class="font-semibold text-white">{c.name}</p>
-                            <p class="text-sm font-medium text-slate-200">{c.issuer}</p>
+                            <p class="text-lg font-bold text-white">{c.name}</p>
+                            <p class="text-[15px] font-medium text-slate-200">{c.issuer}</p>
                           </div>
                         </li>
                       ))
@@ -295,6 +295,16 @@ const year = new Date().getFullYear();
             </label>
           </div>
           <label class="block">
+            <span class="mb-1.5 block text-sm font-semibold text-slate-200">Subject</span>
+            <input
+              name="subject"
+              required
+              maxlength="150"
+              class="w-full rounded-lg border border-white/15 bg-slate-900 px-4 py-3 text-white placeholder:text-slate-500 focus:border-accent focus:outline-none focus:ring-2 focus:ring-accent/30"
+              placeholder="Data engineer role at Acme"
+            />
+          </label>
+          <label class="block">
             <span class="mb-1.5 block text-sm font-semibold text-slate-200">Message</span>
             <textarea
               name="message"
@@ -373,13 +383,13 @@ const year = new Date().getFullYear();
         if (data.get("botcheck")) return;
         const name = String(data.get("name") ?? "").trim();
         const email = String(data.get("email") ?? "").trim();
+        const subject = String(data.get("subject") ?? "").trim();
         const message = String(data.get("message") ?? "").trim();
         const key = form.dataset.key;
 
         if (!key) {
-          const subject = encodeURIComponent(`Message from ${name} via your website`);
           const body = encodeURIComponent(`${message}\n\n— ${name} (${email})`);
-          window.location.href = `mailto:${form.dataset.to}?subject=${subject}&body=${body}`;
+          window.location.href = `mailto:${form.dataset.to}?subject=${encodeURIComponent(subject)}&body=${body}`;
           say("Opening your email app…", true);
           return;
         }
@@ -393,7 +403,7 @@ const year = new Date().getFullYear();
             headers: { "Content-Type": "application/json", Accept: "application/json" },
             body: JSON.stringify({
               access_key: key,
-              subject: `New message from ${name} (website)`,
+              subject: `[Website] ${subject}`,
               from_name: "Portfolio website",
               name,
               email,
