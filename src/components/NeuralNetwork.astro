@@ -351,6 +351,14 @@
   let anchorW: number[][][] = [];
   let anchorB: number[][] = [];
   let view = { a0: -1, a1: 1, b0: -1, b1: 1 };
+  // Where across the map the model (the arrow) sits when the view is (re-)centred. On wide
+  // screens the hero text fills the left half, so the arrow is kept right of the middle, clear
+  // of the text (and grabbable).
+  const arrowFx = () => (cw >= 1024 ? 0.62 : 0.5);
+  function viewAround(a: number, b: number, w: number, h: number) {
+    const fx = arrowFx();
+    return { a0: a - fx * w, a1: a + (1 - fx) * w, b0: b - h / 2, b1: b + h / 2 };
+  }
   let trail: { a: number; b: number }[] = [];
   // A map being computed, one row per frame. It keeps its own copy of the weights it belongs to,
   // so training that happens meanwhile can't leak into the later rows.
@@ -478,7 +486,8 @@
     trail = weightHistory.filter((h) => fitsModel({ w: h.w, b: h.b })).map((h) => slicePos(h.w, h.b));
     let R = kind === "random-weights" ? 2.5 : kind === "moving-weights" ? 1.2 : 0.6;
     for (const p of trail) R = Math.max(R, Math.abs(p.a) * 1.15, Math.abs(p.b) * 1.15);
-    view = { a0: -R, a1: R, b0: -R, b1: R };
+    // at least R on every side of the arrow (the trail fits), wider on the side away from it
+    view = viewAround(0, 0, R / (1 - arrowFx()), 2 * R);
     startLandscape();
   }
 
@@ -560,7 +569,7 @@
     const w = view.a1 - view.a0;
     const h = view.b1 - view.b0;
     if (pos.a < view.a0 + 0.12 * w || pos.a > view.a1 - 0.12 * w || pos.b < view.b0 + 0.12 * h || pos.b > view.b1 - 0.12 * h) {
-      view = { a0: pos.a - w / 2, a1: pos.a + w / 2, b0: pos.b - h / 2, b1: pos.b + h / 2 }; // re-centre
+      view = viewAround(pos.a, pos.b, w, h); // re-centre
     }
     trail.push(pos);
     if (trail.length > 300) trail.shift();

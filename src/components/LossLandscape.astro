@@ -205,12 +205,22 @@
   handle.addEventListener("pointerup", endDrag);
   handle.addEventListener("pointercancel", endDrag);
 
-  function textBox() {
+  // Is the point on top of the hero's actual text or buttons? (Each child of the text block is
+  // only as wide as its content, so this leaves the empty space between and beside them free.)
+  function overHeroText(x: number, y: number) {
     const el = document.querySelector("[data-hero-text]");
-    if (!el) return null;
+    if (!el) return false;
     const c = canvas.getBoundingClientRect();
-    const r = el.getBoundingClientRect();
-    return { l: r.left - c.left - 20, r: r.right - c.left + 20, t: r.top - c.top - 20, b: r.bottom - c.top + 20 };
+    const pad = 8;
+    for (const child of Array.from(el.children)) {
+      const r = child.getBoundingClientRect();
+      if (
+        x > r.left - c.left - pad && x < r.right - c.left + pad &&
+        y > r.top - c.top - pad && y < r.bottom - c.top + pad
+      )
+        return true;
+    }
+    return false;
   }
 
   function drawMarker() {
@@ -221,9 +231,7 @@
 
     // keep the invisible handle on the arrow (but never over the hero text)
     handle.style.transform = `translate(${p.x - 22}px, ${p.y - 22}px)`;
-    const box = textBox();
-    handle.style.pointerEvents =
-      !dragging && box && p.x > box.l && p.x < box.r && p.y > box.t && p.y < box.b ? "none" : "auto";
+    handle.style.pointerEvents = !dragging && overHeroText(p.x, p.y) ? "none" : "auto";
 
     // trail: where training has taken the model on this slice
     if (!dragging && land.trail.length > 1) {
