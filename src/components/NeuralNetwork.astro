@@ -362,8 +362,8 @@
   type Dir = { w: number[][][]; b: number[][] };
   type SliceKind = "random-weights" | "moving-weights" | "blend";
   const isWeightSlice = (k: SliceKind) => k !== "blend";
-  const LS_GX = 40;
-  const LS_GY = 24;
+  const LS_GX = 56;
+  const LS_GY = 34;
   const LS_SAMPLES = 40; // training points the map's loss is measured on
   let sliceKind: SliceKind = "blend";
   // How much each weight has been moving lately (moving average of |Δw| per frame)
@@ -509,7 +509,9 @@
     savedSlices[kind] = { d1: d1!, d2: d2!, weights: sliceWeights };
     // Show the path training has already taken, projected onto this slice, straight away.
     trail = weightHistory.filter((h) => fitsModel({ w: h.w, b: h.b })).map((h) => slicePos(h.w, h.b));
-    let R = kind === "random-weights" ? 2.5 : kind === "moving-weights" ? 1.2 : 0.6;
+    // half-width of the view around the model: wide enough to show the landscape beyond the
+    // nearest hill (several valleys and ridges), not just the slope the model is on
+    let R = kind === "random-weights" ? 6 : kind === "moving-weights" ? 3 : 1.5;
     for (const p of trail) R = Math.max(R, Math.abs(p.a) * 1.15, Math.abs(p.b) * 1.15);
     // at least R on every side of the arrow (the trail fits), wider on the side away from it
     view = viewAround(0, 0, R / (1 - arrowFx()), 2 * R);
