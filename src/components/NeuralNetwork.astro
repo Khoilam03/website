@@ -654,23 +654,47 @@
   }
 
   // The visitor picked a slice (or asked for a new one of the same kind).
+  // Rewind to the start of the current cycle, apply a change, and redo the cycle from there.
+  // Used when the visitor toggles a neuron, drags the arrow or picks another loss slice, so the
+  // change takes effect from the point the map is showing (the start of the cycle). Weights are
+  // never thrown away, and each cycle's randomness is seeded, so undoing a change (neuron
+  // off → on, back to the same slice) replays the cycle exactly.
+  // (In the "update" phase the cycle is already finished and recorded: start the next one.)
+  function redoCycle(change: () => void) {
+    if (phase !== "update" && cycleStart && cycleStart.W.length === W.length) {
+      W = cycleStart.W.map((layer) => layer.map((row) => [...row]));
+      B = cycleStart.B.map((b) => [...b]);
+      moveAvg = cycleStart.moveAvg.map((layer) => layer.map((row) => [...row]));
+      steps = cycleStart.steps;
+      stepHist.length = cycleStart.stepHistLen;
+    }
+    change(); // must (re)start the loss map, at the rewound weights
+    emitBoundary(); // the class map in Experience, at the same point
+    startCycle();
+    phase = "forward";
+    phaseStart = performance.now();
+    emitStats();
+  }
+
+  // The visitor picked a loss slice: the cycle restarts and the new slice is centred on the
+  // weights at its start. (Training itself does not depend on the slice.)
   window.addEventListener("loss:slice", (e) => {
     const { kind, fresh } = (e as CustomEvent<{ kind: SliceKind; fresh?: boolean }>).detail;
-    chooseSlice(kind, !!fresh);
+    redoCycle(() => chooseSlice(kind, !!fresh));
   });
 
   // The visitor dragged the arrow to a spot on the map: move the weights there (within the
   // slice) and keep training from that point.
   window.addEventListener("map:drop", (e) => {
     const { a, b } = (e as CustomEvent<{ a: number; b: number }>).detail;
-    const pos = slicePos();
-    shift(a - pos.a, b - pos.b);
-    restarts.push(steps);
-    record();
-    logEvent("Moved on the map");
-    startLandscape();
-    emitStats();
-    emitBoundary();
+    redoCycle(() => {
+      const pos = slicePos();
+      shift(a - pos.a, b - pos.b);
+      restarts.push(steps);
+      record();
+      logEvent("Moved on the map · cycle redone");
+      startLandscape();
+    });
   });
 
   // The visitor pressed "reset": start a new training run (new data, fresh weights).
@@ -950,32 +974,18 @@
     const active = on[l].filter(Boolean).length;
     if (on[l][n] && active <= 1) return; // keep at least one neuron per layer
     on[l][n] = !on[l][n];
-    // Rewind to the start of the current cycle and redo it with the changed network. Weights are
-    // never thrown away: a switched-off neuron's connections get zero gradient, so they stay
-    // frozen and come back unchanged when it is switched on. Because each cycle's randomness is
-    // seeded, off → on replays the cycle exactly and the model returns to where it was.
-    // (In the "update" phase the cycle is already finished and recorded: start the next one.)
-    if (phase !== "update" && cycleStart && cycleStart.W.length === W.length) {
-      W = cycleStart.W.map((layer) => layer.map((row) => [...row]));
-      B = cycleStart.B.map((b) => [...b]);
-      moveAvg = cycleStart.moveAvg.map((layer) => layer.map((row) => [...row]));
-      steps = cycleStart.steps;
-      stepHist.length = cycleStart.stepHistLen;
-    }
-    restarts.push(steps);
-    logEvent(`Neuron ${n + 1} ${on[l][n] ? "on" : "off"} · ${layerName(l)} · cycle redone`);
-    // Redraw the map at the rewound weights with the changed network — the same point the
-    // map shows during a normal cycle — so off → on gives back exactly the map that was there.
-    // Keep the same slice (same directions); only a "2 weights" slice that runs through a
-    // switched-off neuron has to be re-picked.
-    if (isWeightSlice(sliceKind) && !sliceWeights.every(liveEdge)) chooseSlice(sliceKind);
-    else startLandscape();
-    emitBoundary(); // the class map in Experience, at the same point
-    startCycle();
-    phase = "forward";
-    phaseStart = performance.now();
+    // Rewind the current cycle and redo it with the changed network. A switched-off neuron's
+    // connections get zero gradient, so they stay frozen and come back unchanged when it is
+    // switched on: off → on returns the model, and the map, to exactly where they were.
+    redoCycle(() => {
+      restarts.push(steps);
+      logEvent(`Neuron ${n + 1} ${on[l][n] ? "on" : "off"} · ${layerName(l)} · cycle redone`);
+      // keep the same slice (same directions); only a "2 weights" slice that runs through a
+      // switched-off neuron has to be re-picked
+      if (isWeightSlice(sliceKind) && !sliceWeights.every(liveEdge)) chooseSlice(sliceKind);
+      else startLandscape();
+    });
     emit("nn:toggle", 0);
-    emitStats();
   }
 
   canvas.addEventListener("pointermove", (e) => {
