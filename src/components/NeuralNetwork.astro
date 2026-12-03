@@ -34,7 +34,8 @@
   // start with big steps; after every cycle look at the training loss, and when it has not
   // improved by at least LR_THRESHOLD for LR_PATIENCE cycles in a row, halve the rate (never
   // below LR_MIN). So the steps only shrink when progress actually stalls. Starts over at
-  // LR_START with fresh weights (a new run or a restart).
+  // LR_START with fresh weights (a new run or a restart) and when the visitor drags the model
+  // to a new spot on the map (a warm restart).
   const LR_START = 0.3;
   const LR_PATIENCE = 3; // cycles (≈ 5 epochs) without enough improvement before halving
   const LR_THRESHOLD = 0.03; // "improved" = loss at least 3 % below the best so far
@@ -694,7 +695,10 @@
       shift(a - pos.a, b - pos.b);
       restarts.push(steps);
       record();
-      logEvent("Moved on the map · cycle redone");
+      // a new starting point: warm restart (SGDR) — big steps again, shrinking on plateaus
+      const was = lr;
+      resetLR();
+      logEvent(`Moved on the map${was !== lr ? ` · learning rate back up to ${lr}` : ""} · cycle redone`);
       startLandscape();
     });
   });
