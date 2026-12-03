@@ -14,7 +14,7 @@
 // Events:
 //   nn:reset    — a new training run starts (new data, new landscape)
 //   nn:backprop — one training cycle finished (progress = 0 → 1 from the real training loss)
-//   nn:toggle   — training restarted for a changed model (neuron toggled / dropout changed)
+//   nn:toggle   — the model changed: neuron toggled (cycle rewound and redone) or dropout changed (restart)
 //   nn:stats    — statistics for the About section
 //   nn:boundary — predictions over the plane + data, for the Experience section
 ---
@@ -55,6 +55,24 @@
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+  // Training randomness (which samples go in each mini-batch, which neurons dropout hits) comes
+  // from a seeded generator, re-seeded at the start of every cycle from the run and the step
+  // count. Replaying a cycle from the same weights therefore gives exactly the same result —
+  // so switching a neuron off and back on returns the model to exactly where it was.
+  let runSeed = (Math.random() * 2 ** 32) >>> 0;
+  let rngState = 0;
+  function seedTraining(step: number) {
+    rngState = (runSeed ^ Math.imul(step + 1, 0x9e3779b1)) >>> 0;
+  }
+  function trainRand() {
+    // mulberry32
+    rngState = (rngState + 0x6d2b79f5) >>> 0;
+    let t = rngState;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
   const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2);
   // mask: which neurons are on, e.g. "11|110111111111|…" (the architecture)
@@ -124,6 +142,13 @@
   let acts: number[][] = [];
   let deltas: number[][] = [];
   let oldW: number[][][] = [];
+  let cycleStart: {
+    W: number[][][];
+    B: number[][];
+    moveAvg: number[][][];
+    steps: number;
+    stepHistLen: number;
+  } | null = null;
   let gradW: number[][][] = [];
   let maxContrib: number[] = [];
   let maxGrad: number[] = [];
@@ -168,6 +193,7 @@
   }
   function startRun(reason: string) {
     runNumber++;
+    runSeed = (Math.random() * 2 ** 32) >>> 0;
     steps = 0;
     lrStartStep = 0;
     lossHist = [];
@@ -326,7 +352,15 @@
   let anchorB: number[][] = [];
   let view = { a0: -1, a1: 1, b0: -1, b1: 1 };
   let trail: { a: number; b: number }[] = [];
-  let lsJob: { values: Float32Array; row: number; pos: { a: number; b: number } } | null = null;
+  // A map being computed, one row per frame. It keeps its own copy of the weights it belongs to,
+  // so training that happens meanwhile can't leak into the later rows.
+  let lsJob: {
+    values: Float32Array;
+    row: number;
+    pos: { a: number; b: number };
+    W: number[][][];
+    B: number[][];
+  } | null = null;
 
   const gauss = () => Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random());
   const zeroDir = (): Dir => ({ w: W.map((l) => l.map((r) => r.map(() => 0))), b: B.map((b) => b.map(() => 0)) });
@@ -501,10 +535,21 @@
     }
     return total / n;
   }
+  // Loss at an offset on the slice. The weights are put back by copying the saved values, not by
+  // shifting back (θ + d − d is not exactly θ in floating point, and that drift would make a
+  // replayed cycle — neuron off → on — land somewhere slightly different).
   function lossAt(da: number, db: number) {
+    const savedW = W.map((layer) => layer.map((row) => row.slice()));
+    const savedB = B.map((b) => b.slice());
     shift(da, db);
     const v = fastLoss();
-    shift(-da, -db);
+    for (let l = 0; l < W.length; l++)
+      for (let j = 0; j < W[l].length; j++) {
+        const row = W[l][j];
+        const src = savedW[l][j];
+        for (let i = 0; i < row.length; i++) row[i] = src[i];
+        B[l][j] = savedB[l][j];
+      }
     return v;
   }
 
@@ -519,12 +564,23 @@
     }
     trail.push(pos);
     if (trail.length > 300) trail.shift();
-    lsJob = { values: new Float32Array(LS_GX * LS_GY), row: 0, pos };
+    lsJob = {
+      values: new Float32Array(LS_GX * LS_GY),
+      row: 0,
+      pos,
+      W: W.map((layer) => layer.map((row) => row.slice())),
+      B: B.map((b) => b.slice()),
+    };
   }
   function stepLandscape() {
     if (!lsJob) return;
     const { values, pos } = lsJob;
     const r = lsJob.row++;
+    // evaluate at the job's weights, then put the live (training) weights back
+    const liveW = W;
+    const liveB = B;
+    W = lsJob.W;
+    B = lsJob.B;
     const b = view.b1 - (r / (LS_GY - 1)) * (view.b1 - view.b0);
     for (let c = 0; c < LS_GX; c++) {
       const a = view.a0 + (c / (LS_GX - 1)) * (view.a1 - view.a0);
@@ -532,8 +588,10 @@
     }
     if (lsJob.row >= LS_GY) {
       lsJob = null;
-      emitLandscape(values, pos);
+      emitLandscape(values, pos); // (its downhill arrow is measured at the job's weights too)
     }
+    W = liveW;
+    B = liveB;
   }
   function sliceLabels(): [string, string] {
     if (isWeightSlice(sliceKind))
@@ -586,11 +644,11 @@
   window.addEventListener("nn:reset-request", () => {
     init(LAYERS);
     emit("nn:reset", 0);
+    emitBoundary(); // at the start of the cycle, like every cycle
     startCycle();
     phase = "forward";
     phaseStart = performance.now();
     emitStats();
-    emitBoundary();
   });
 
   // The visitor changed the dropout rate in the About section: retrain from the top.
@@ -622,7 +680,7 @@
       } else {
         u = z.map((v, j) => (on[l + 1][j] ? Math.tanh(v) : 0));
       }
-      const m = u.map(() => (drop && !out && dropout > 0 ? (Math.random() < dropout ? 0 : 1 / (1 - dropout)) : 1));
+      const m = u.map(() => (drop && !out && dropout > 0 ? (trainRand() < dropout ? 0 : 1 / (1 - dropout)) : 1));
       lastU.push(u);
       lastM.push(m);
       a.push(u.map((v, j) => v * m[j]));
@@ -650,7 +708,7 @@
     const gW = W.map((layer) => layer.map((row) => row.map(() => 0)));
     const gB = B.map((b) => b.map(() => 0));
     for (let k = 0; k < BATCH; k++) {
-      const s = data[Math.floor(Math.random() * data.length)];
+      const s = data[Math.floor(trainRand() * data.length)];
       const a = fwd(s.x, true);
       const d = grads(a, s.y);
       if (show && k === 0) {
@@ -714,6 +772,15 @@
       emitBoundary();
     }
     oldW = W.map((layer) => layer.map((row) => [...row]));
+    // remember the start of this cycle, so a neuron toggle can rewind to it
+    cycleStart = {
+      W: oldW.map((layer) => layer.map((row) => [...row])),
+      B: B.map((b) => [...b]),
+      moveAvg: moveAvg.map((layer) => layer.map((row) => [...row])),
+      steps,
+      stepHistLen: stepHist.length,
+    };
+    seedTraining(steps);
     for (let k = 0; k < STEPS_PER_CYCLE; k++) trainStep(k === 0);
     steps += STEPS_PER_CYCLE;
     let g2 = 0;
@@ -764,12 +831,12 @@
     const layers = layersFor(cw);
     if (layers.join() !== LAYERS.join()) {
       init(layers);
+      emitBoundary(); // the class map shows the weights at the start of the cycle, as every cycle does
       startCycle();
       phase = "forward";
       phaseStart = performance.now();
       emit("nn:reset", 0);
       emitStats();
-      emitBoundary();
     }
 
     const wide = cw >= 1024;
@@ -848,8 +915,30 @@
     const active = on[l].filter(Boolean).length;
     if (on[l][n] && active <= 1) return; // keep at least one neuron per layer
     on[l][n] = !on[l][n];
-    // A different architecture: restart training from the top, like moving the arrow.
-    restartTraining(`neuron ${n + 1} ${on[l][n] ? "on" : "off"} · ${layerName(l)}`);
+    // Rewind to the start of the current cycle and redo it with the changed network. Weights are
+    // never thrown away: a switched-off neuron's connections get zero gradient, so they stay
+    // frozen and come back unchanged when it is switched on. Because each cycle's randomness is
+    // seeded, off → on replays the cycle exactly and the model returns to where it was.
+    // (In the "update" phase the cycle is already finished and recorded: start the next one.)
+    if (phase !== "update" && cycleStart && cycleStart.W.length === W.length) {
+      W = cycleStart.W.map((layer) => layer.map((row) => [...row]));
+      B = cycleStart.B.map((b) => [...b]);
+      moveAvg = cycleStart.moveAvg.map((layer) => layer.map((row) => [...row]));
+      steps = cycleStart.steps;
+      stepHist.length = cycleStart.stepHistLen;
+    }
+    restarts.push(steps);
+    logEvent(`Neuron ${n + 1} ${on[l][n] ? "on" : "off"} · ${layerName(l)} · cycle redone`);
+    // Redraw the map at the rewound weights with the changed network — the same point the
+    // map shows during a normal cycle — so off → on gives back exactly the map that was there.
+    // Keep the same slice (same directions); only a "2 weights" slice that runs through a
+    // switched-off neuron has to be re-picked.
+    if (isWeightSlice(sliceKind) && !sliceWeights.every(liveEdge)) chooseSlice(sliceKind);
+    else startLandscape();
+    emitBoundary(); // the class map in Experience, at the same point
+    startCycle();
+    phase = "forward";
+    phaseStart = performance.now();
     emit("nn:toggle", 0);
     emitStats();
   }
