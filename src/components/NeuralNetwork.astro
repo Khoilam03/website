@@ -30,12 +30,15 @@
   const SLATE = "148, 163, 184";
 
   // ── Training setup (tuned with offline simulations of this exact network) ──
-  // Learning-rate schedule: big steps early, smaller steps later so the model settles into a
-  // valley instead of overshooting.  lr = max(LR_MIN, LR_START · e^(−epoch / LR_TAU)),
-  // counted from the start of training (a new run or a restart). The same with or without
-  // dropout, so comparisons are fair.
+  // Learning rate driven by the loss ("reduce on plateau", like PyTorch's ReduceLROnPlateau):
+  // start with big steps; after every cycle look at the training loss, and when it has not
+  // improved by at least LR_THRESHOLD for LR_PATIENCE cycles in a row, halve the rate (never
+  // below LR_MIN). So the steps only shrink when progress actually stalls. Starts over at
+  // LR_START with fresh weights (a new run or a restart).
   const LR_START = 0.3;
-  const LR_TAU = 28; // epochs for the rate to shrink by a factor of e (~0.05 by epoch 50)
+  const LR_PATIENCE = 3; // cycles (≈ 5 epochs) without enough improvement before halving
+  const LR_THRESHOLD = 0.03; // "improved" = loss at least 3 % below the best so far
+  const LR_FACTOR = 0.5;
   const LR_MIN = 0.02;
   const BATCH = 8; // mini-batch size
   const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
@@ -162,10 +165,31 @@
 
   // ── Statistics, published for the About section ("nn:stats") ──
   let runNumber = 0;
-  let lrStartStep = 0; // step at which the learning-rate schedule (re)started
-  function currentLR() {
-    const epochs = ((steps - lrStartStep) * BATCH) / TRAIN_N;
-    return Math.max(LR_MIN, LR_START * Math.exp(-epochs / LR_TAU));
+  let lr = LR_START;
+  let lrBest = Infinity; // best training loss seen since the rate last started over
+  let lrWait = 0; // cycles since the loss last improved enough
+  let lrCuts = 0; // how many times the rate has been halved
+  function resetLR() {
+    lr = LR_START;
+    lrBest = Infinity;
+    lrWait = 0;
+    lrCuts = 0;
+  }
+  const currentLR = () => lr;
+  // after each cycle: has the training loss plateaued? then halve the learning rate
+  function updateLR() {
+    if (lossNow < lrBest * (1 - LR_THRESHOLD)) {
+      lrBest = lossNow;
+      lrWait = 0;
+    } else if (++lrWait >= LR_PATIENCE) {
+      lrWait = 0;
+      if (lr > LR_MIN) {
+        const was = lr;
+        lr = Math.max(LR_MIN, lr * LR_FACTOR);
+        lrCuts++;
+        logEvent(`Loss plateaued · learning rate ${was.toFixed(3)} → ${lr.toFixed(3)}`);
+      }
+    }
   }
   let steps = 0; // gradient-descent updates in this run
   let lossNow = 1; // training loss
@@ -195,7 +219,7 @@
     runNumber++;
     runSeed = (Math.random() * 2 ** 32) >>> 0;
     steps = 0;
-    lrStartStep = 0;
+    resetLR();
     lossHist = [];
     accHist = [];
     stepHist = [];
@@ -216,6 +240,7 @@
       neuronsTotal: LAYERS.reduce((a, b) => a + b, 0),
       lr: currentLR(),
       lrStart: LR_START,
+      lrCuts,
       batch: BATCH,
       stepsPerFrame: STEPS_PER_CYCLE,
       samples: TRAIN_N,
@@ -313,7 +338,7 @@
     initWeights();
     runStartLoss = datasetLoss();
     cycles = 0;
-    lrStartStep = steps; // fresh weights: the learning-rate schedule starts over at 0.3
+    resetLR(); // fresh weights: the learning rate starts over at 0.3
     resetPending = false;
     reachedTarget = false;
     restarts.push(steps);
@@ -880,6 +905,7 @@
       phase = "update";
       cycles++;
       record();
+      updateLR();
       // remember where the weights have been (so a newly chosen slice can show the path)
       weightHistory.push({ w: W.map((l) => l.map((r) => [...r])), b: B.map((b) => [...b]) });
       if (weightHistory.length > 40) weightHistory.shift();

@@ -11,7 +11,7 @@ const tiles: { key: string; label: string }[] = [
   { key: "task", label: "Task" },
   { key: "data", label: "Data" },
   { key: "opt", label: "Optimizer" },
-  { key: "lr", label: "Learning rate" },
+  { key: "lr", label: "Learning rate · on plateau" },
   { key: "fn", label: "Activation · loss" },
   { key: "dropout", label: "Dropout" },
   { key: "epoch", label: "Epoch" },
@@ -117,6 +117,7 @@ const legend = [
     neuronsTotal: number;
     lr: number;
     lrStart?: number;
+    lrCuts?: number;
     batch: number;
     stepsPerFrame: number;
     samples: number;
@@ -309,7 +310,8 @@ const legend = [
     set("task", `${st.pattern} · ${st.classes ?? 3} classes`);
     set("data", `${st.inputs ?? 2} inputs · ${st.samples} train · ${st.testSamples} test`);
     set("opt", `SGD · batch ${st.batch}`);
-    set("lr", st.lrStart ? `${st.lr.toFixed(3)} ↓ from ${st.lrStart}` : String(st.lr));
+    // reduce on plateau: halved each time the loss stops improving
+    set("lr", st.lrCuts ? `${st.lr.toFixed(3)} · halved ${st.lrCuts}× on plateaus` : `${st.lr} · halves when loss plateaus`);
     set("fn", "tanh · softmax · CE");
     set("dropout", st.dropout ? `${st.dropout} · ${st.dropped} dropped` : "off");
     set("epoch", st.epoch.toFixed(1));
