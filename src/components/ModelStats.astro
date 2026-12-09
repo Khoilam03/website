@@ -2,27 +2,33 @@
 // Live statistics for the neural network at the top of the page.
 // The network publishes a "nn:stats" event after every training update / toggle / restart
 // (and keeps the latest copy on window.__nnStats); this panel renders it.
-// Deliberately terse: labels and values only.
+// Every tile and chart has a short info tip: what exactly is measured, and how.
+import InfoTip from "./InfoTip.astro";
 
-const tiles: { key: string; label: string }[] = [
-  { key: "arch", label: "Architecture" },
-  { key: "params", label: "Parameters" },
-  { key: "neurons", label: "Neurons on" },
-  { key: "task", label: "Task" },
-  { key: "data", label: "Data" },
-  { key: "opt", label: "Optimizer" },
-  { key: "lr", label: "Learning rate · on plateau" },
-  { key: "fn", label: "Activation · loss" },
-  { key: "dropout", label: "Dropout" },
-  { key: "epoch", label: "Epoch" },
-  { key: "steps", label: "Steps" },
-  { key: "loss", label: "Train loss" },
-  { key: "test", label: "Test loss" },
-  { key: "trainAcc", label: "Train acc" },
-  { key: "testAcc", label: "Test acc" },
-  { key: "grad", label: "‖∇L‖" },
-  { key: "step", label: "‖ΔW‖" },
-  { key: "progress", label: "To target" },
+const tiles: { key: string; label: string; info: string }[] = [
+  { key: "arch", label: "Architecture", info: "Layer widths, input → output. Scales with screen width." },
+  { key: "params", label: "Parameters", info: "Weights + biases. Active / total while neurons are ablated." },
+  { key: "neurons", label: "Neurons on", info: "Not ablated. Outputs can't be ablated." },
+  { key: "task", label: "Task", info: "Synthetic 2-D dataset, resampled on each new run." },
+  { key: "data", label: "Data", info: "Train / held-out test split, both with 10% label noise." },
+  { key: "opt", label: "Optimizer", info: "Plain SGD, no momentum. Batches drawn with replacement from a seeded RNG, so cycles replay deterministically." },
+  { key: "lr", label: "Learning rate · on plateau", info: "Starts at 0.3; ×0.5 after 3 cycles without a 3% improvement in train loss; floor 0.02." },
+  { key: "fn", label: "Activation · loss", info: "tanh hidden, softmax output, cross-entropy." },
+  { key: "dropout", label: "Dropout", info: "Inverted dropout on hidden layers during training only; count is neurons dropped in the animated sample." },
+  { key: "epoch", label: "Epoch", info: "steps × batch / train size." },
+  { key: "steps", label: "Steps", info: "SGD updates so far. Each animated cycle runs several; the animation shows the first sample of the first." },
+  { key: "loss", label: "Train loss", info: "Mean cross-entropy over the full train set, dropout off." },
+  { key: "test", label: "Test loss", info: "Mean cross-entropy over the test set." },
+  { key: "trainAcc", label: "Train acc", info: "argmax accuracy, train set." },
+  { key: "testAcc", label: "Test acc", info: "argmax accuracy, test set." },
+  { key: "grad", label: "‖∇L‖", info: "Gradient norm for the animated sample." },
+  { key: "step", label: "‖ΔW‖", info: "Norm of the weight change over the last cycle." },
+  { key: "progress", label: "To target", info: "Log-scale progress from the run's initial loss to 0.5." },
+];
+const charts = [
+  { key: "loss", title: "Loss · log", two: true, info: "Dashed verticals mark restarts (arrow moved, neuron ablated, dropout changed). Hover for values." },
+  { key: "acc", title: "Accuracy", two: true, info: "Train vs test, per cycle." },
+  { key: "step", title: "Step size ‖ΔW‖", two: false, info: "Per cycle. Drops track the LR schedule." },
 ];
 const TRAIN = "#9887ef";
 const TEST = "#e24d8b";
@@ -32,19 +38,19 @@ const legend = [
 ];
 ---
 
-<!-- Fills its container (the whole section): tiles on top, charts stretch, events at the bottom -->
-<div class="flex h-full flex-col px-6 pt-44 pb-8 sm:px-10">
+<!-- Tiles on top, charts below, recent events at the bottom -->
+<div class="flex flex-col">
   <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-    <h3 class="text-lg font-bold text-white">Live model</h3>
     <p class="inline-flex items-center gap-2 font-mono text-xs text-accent">
       <span class="relative flex h-2 w-2">
         <span class="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60"></span>
         <span class="relative inline-flex h-2 w-2 rounded-full bg-accent"></span>
       </span>
-      run <span data-s="run">–</span>
+      live · run <span data-s="run">–</span>
     </p>
-    <div class="flex items-center gap-2 text-xs" role="group" aria-label="Dropout rate">
+    <div data-spot="dropout" class="-m-1.5 flex items-center gap-2 rounded-full p-1.5 text-xs" role="group" aria-label="Dropout rate">
       <span class="font-bold uppercase tracking-widest text-slate-400">Dropout</span>
+      <InfoTip align="left" text="Drop rate for hidden neurons. Changing it re-initialises the weights; the charts keep history so runs can be compared." />
       {
         [0, 0.2, 0.5].map((p) => (
           <button
@@ -60,11 +66,14 @@ const legend = [
     </div>
   </div>
 
-  <dl class="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-6 lg:grid-cols-9">
+  <dl class="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-6">
     {
       tiles.map((t) => (
         <div class="rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2.5">
-          <dt class="text-[10px] font-bold uppercase tracking-widest text-slate-400">{t.label}</dt>
+          <dt class="flex items-start justify-between gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+            {t.label}
+            <InfoTip text={t.info} align="right" />
+          </dt>
           <dd class="mt-1 font-mono text-sm font-semibold text-white" data-s={t.key}>–</dd>
           {t.key === "progress" && (
             <dd class="mt-2 h-1 overflow-hidden rounded-full bg-white/10">
@@ -78,14 +87,13 @@ const legend = [
 
   <div class="mt-4 grid min-h-0 flex-1 gap-3 lg:grid-cols-3">
     {
-      [
-        { key: "loss", title: "Loss · log", two: true },
-        { key: "acc", title: "Accuracy", two: true },
-        { key: "step", title: "Step size ‖ΔW‖", two: false },
-      ].map((c) => (
-        <figure class="flex min-h-[180px] flex-col rounded-lg border border-white/10 bg-slate-900/70 px-3 pt-2.5 pb-2">
+      charts.map((c) => (
+        <figure class="flex min-h-[220px] flex-col rounded-lg border border-white/10 bg-slate-900/70 px-3 pt-2.5 pb-2">
           <figcaption class="flex items-center justify-between gap-3">
-            <span class="text-[10px] font-bold uppercase tracking-widest text-slate-400">{c.title}</span>
+            <span class="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+              {c.title}
+              <InfoTip text={c.info} align="left" />
+            </span>
             {c.two && (
               <span class="flex items-center gap-3 text-[11px] text-slate-300">
                 {legend.map((s) => (
@@ -105,7 +113,13 @@ const legend = [
     }
   </div>
 
-  <ol data-s="events" class="mt-4 space-y-1 font-mono text-xs text-slate-300"></ol>
+  <div class="mt-5">
+    <h4 class="mb-2 inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-400">
+      Recent events
+      <InfoTip align="left" text="Runs, restarts, ablations, LR cuts." />
+    </h4>
+    <ol data-s="events" class="space-y-1 font-mono text-xs text-slate-300"></ol>
+  </div>
 </div>
 
 <script>

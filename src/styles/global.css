@@ -21,25 +21,155 @@ body {
   @apply bg-accent/30 text-white;
 }
 
-/* Subtle fade-in for sections as they enter the viewport */
-.reveal {
+/* ── Scroll reveal ──────────────────────────────────────────
+   Elements glide into place as they scroll into view (see the script in Layout.astro).
+   .reveal               — the element itself animates in
+   [data-stagger]        — its children animate in one after another
+   data-reveal="left"    — slide in from the left instead of rising (on either of the above)
+   Only applies once JS is running (html.js), so nothing stays hidden without it.
+   Animations rather than transitions, so they don't fight hover transitions on the same element. */
+.js .reveal,
+.js [data-stagger] > * {
   opacity: 0;
-  transform: translateY(16px);
-  transition:
-    opacity 0.7s ease,
-    transform 0.7s ease;
 }
-.reveal.visible {
-  opacity: 1;
+.js .reveal.visible,
+.js [data-stagger] > .visible {
+  animation: reveal-up 0.9s cubic-bezier(0.22, 1, 0.36, 1) var(--d, 0ms) both;
+}
+.js [data-reveal="left"].visible,
+.js [data-reveal="left"][data-stagger] > .visible {
+  animation-name: reveal-left;
+}
+@keyframes reveal-up {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes reveal-left {
+  from {
+    opacity: 0;
+    transform: translateX(-32px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Section headings: the rule after the title draws itself in */
+.js .reveal .reveal-rule {
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 1.1s cubic-bezier(0.22, 1, 0.36, 1) 0.25s;
+}
+.js .reveal.visible .reveal-rule {
   transform: none;
 }
+/* Rings that ripple out of the hero's deep-dive button to draw the eye */
+.beacon {
+  animation: beacon 2.8s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+}
+.beacon-late {
+  animation-delay: 1.4s;
+}
+@keyframes beacon {
+  0% {
+    transform: scale(1);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+}
+
+/* Sandbox controls list: a pulsing glow around the control the visitor jumped to */
+.spotlight {
+  animation: spotlight 2.4s ease-out;
+}
+@keyframes spotlight {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgb(56 209 230 / 0);
+  }
+  12%,
+  44%,
+  76% {
+    box-shadow:
+      0 0 0 3px rgb(56 209 230 / 0.95),
+      0 0 28px 6px rgb(56 209 230 / 0.45);
+  }
+  28%,
+  60% {
+    box-shadow:
+      0 0 0 3px rgb(56 209 230 / 0.3),
+      0 0 0 0 rgb(56 209 230 / 0);
+  }
+}
+@keyframes spotlight-still {
+  0%,
+  90% {
+    box-shadow:
+      0 0 0 3px rgb(56 209 230 / 0.95),
+      0 0 28px 6px rgb(56 209 230 / 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgb(56 209 230 / 0);
+  }
+}
+@keyframes hint-still {
+  0%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* …and the hint chip shown on the network: drops in, stays, fades out */
+.hint-chip {
+  animation: hint-chip 2.8s ease both;
+}
+@keyframes hint-chip {
+  0% {
+    opacity: 0;
+    margin-top: -8px;
+  }
+  12%,
+  80% {
+    opacity: 1;
+    margin-top: 0;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  /* no pulsing or movement: the glow and the chip just show, then go */
+  .spotlight {
+    animation-name: spotlight-still;
+  }
+  .hint-chip {
+    animation-name: hint-still;
+  }
   html {
     scroll-behavior: auto;
   }
-  .reveal {
+  .beacon {
+    animation: none;
+    opacity: 0;
+  }
+  .js .reveal,
+  .js [data-stagger] > *,
+  .js .reveal .reveal-rule {
     opacity: 1;
     transform: none;
+    animation: none !important;
     transition: none;
   }
 }

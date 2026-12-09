@@ -1,0 +1,326 @@
+---
+// Sandbox: the live network behind the home page's background, with every control exposed.
+// Tone: a spec sheet and a set of controls for peers to play with, not a tutorial.
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import NeuralNetwork from "../components/NeuralNetwork.astro";
+import LossLandscape from "../components/LossLandscape.astro";
+import ModelStats from "../components/ModelStats.astro";
+import DecisionBoundary from "../components/DecisionBoundary.astro";
+import InfoTip from "../components/InfoTip.astro";
+import { site } from "../data/site";
+
+const specs = [
+  "MLP · tanh",
+  "softmax · cross-entropy",
+  "mini-batch SGD (8)",
+  "LR: reduce on plateau",
+  "inverted dropout",
+  "loss surface: Li et al. 2018",
+  "no ML libraries",
+];
+
+// spot: the [data-spot] element to scroll to and highlight; mark: a different element to
+// highlight instead (the arrow's grab handle); signal: an event to send instead of a CSS
+// highlight (the network draws its own rings around the neurons); hint: a short chip shown
+// on the target.
+const controls = [
+  { action: "Click a neuron", effect: "ablate / restore it; the current cycle replays with the new mask", where: "#network", spot: "network", signal: "nn:spotlight-neurons", hint: "Click any neuron" },
+  { action: "Drag the arrow", effect: "move θ within the slice; LR warm-restarts", where: "#network", spot: "network", mark: "#loss-handle", hint: "Drag the orange arrow" },
+  { action: "Loss slice", effect: "change the 2-D basis of the surface", where: "#network", spot: "slice" },
+  { action: "New run", effect: "new dataset, re-initialised weights", where: "#network", spot: "reset" },
+  { action: "Train / Test", effect: "overlay either split on the decision regions", where: "#regions", spot: "split" },
+  { action: "Dropout", effect: "0 · 0.2 · 0.5, retrains from scratch", where: "#telemetry", spot: "dropout" },
+];
+
+const phases = [
+  { key: "forward", label: "Forward", info: "One sample from the current batch, layer by layer. Edge glyphs show w·a." },
+  { key: "loss", label: "Loss", info: "Cross-entropy against the one-hot label." },
+  { key: "backward", label: "Backward", info: "δ per neuron (rings) and |∂L/∂w| per edge, normalised per layer." },
+  { key: "update", label: "Update", info: "Weights after this cycle's SGD steps; the loss surface is recomputed at the new θ." },
+];
+
+const netKey = [
+  { swatch: "bg-[rgb(56_209_230)]", text: "positive" },
+  { swatch: "bg-[rgb(167_139_250)]", text: "negative" },
+  { swatch: "bg-gradient-to-r from-[rgb(56_209_230/0.2)] to-[rgb(56_209_230)]", text: "fill / width = magnitude" },
+  { swatch: "bg-[rgb(251_146_60)]", text: "gradient" },
+  { swatch: "bg-[rgb(250_204_21)]", text: "loss evaluated" },
+  { swatch: "bg-gradient-to-r from-[rgb(51_140_237)] via-[rgb(231_102_36)] to-[rgb(0_168_136)]", text: "p(class)" },
+  { swatch: "border border-dashed border-slate-400 bg-transparent", text: "ablated (×) · dropped (dotted)" },
+];
+
+const mapKey = [
+  { swatch: "bg-gradient-to-r from-[rgb(56_209_230/0.6)] to-transparent", text: "log loss, bright = low" },
+  { swatch: "bg-[rgb(251_146_60)]", text: "θ, pointing along −∇L" },
+  { swatch: "bg-[rgb(251_146_60/0.45)]", text: "trajectory" },
+  { swatch: "bg-gradient-to-r from-[rgb(250_204_21)] to-[rgb(236_72_153)]", text: "slice axes (2-weight slices)" },
+];
+
+const slices = [
+  {
+    kind: "blend",
+    label: "Random directions",
+    info: "Two filter-normalised Gaussian directions over all weights, orthogonalised.",
+  },
+  {
+    kind: "random-weights",
+    label: "2 random weights",
+    info: "Axes are two individual weights, picked at random; all others held fixed.",
+  },
+  {
+    kind: "moving-weights",
+    label: "2 most-moving",
+    info: "Axes are the two weights with the largest recent |Δw|.",
+  },
+];
+---
+
+<Layout title={`Sandbox · ${site.name}`} description="The live neural network behind the home page, with every control exposed.">
+  <Header />
+
+  <main>
+    <!-- ── Intro: one line of context, the spec, the controls ── -->
+    <section class="border-b border-white/5 bg-slate-950 pt-14 pb-14">
+      <div class="mx-auto max-w-6xl px-6">
+        <a href="/" class="inline-flex items-center gap-2 text-sm font-semibold text-slate-400 transition hover:text-accent">
+          ← Portfolio
+        </a>
+        <h1 class="mt-8 text-4xl font-bold tracking-tight text-white sm:text-5xl">Sandbox</h1>
+        <p class="mt-4 max-w-2xl text-lg leading-relaxed text-slate-300">
+          The network behind the home page, with the controls exposed. It trains from scratch in your browser on a 2-D,
+          3-class problem. Break it, move it, retrain it.
+        </p>
+
+        <ul class="mt-6 flex flex-wrap gap-2" aria-label="Model specification">
+          {specs.map((s) => <li class="rounded-md border border-white/10 bg-slate-900/80 px-2.5 py-1 font-mono text-xs text-slate-300">{s}</li>)}
+        </ul>
+
+        <h2 class="mt-10 text-xs font-bold uppercase tracking-widest text-slate-400">Controls</h2>
+        <ul data-stagger class="mt-3 grid gap-x-8 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
+          {
+            controls.map((c) => (
+              <li>
+                <a
+                  href={c.where}
+                  data-goto={c.spot}
+                  data-mark={c.mark}
+                  data-signal={c.signal}
+                  data-hint={c.hint}
+                  class="group flex items-baseline gap-2 rounded-md py-1.5 text-sm transition"
+                >
+                  <span class="shrink-0 font-semibold text-white transition group-hover:text-accent">{c.action}</span>
+                  <span class="text-slate-400">{c.effect}</span>
+                </a>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <!-- ── Network over its loss surface ── -->
+    <section id="network" class="bg-slate-900 py-14">
+      <div class="mx-auto max-w-6xl px-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <h2 class="text-2xl font-semibold text-white">Network</h2>
+          <!-- current phase of the cycle -->
+          <ol class="flex flex-wrap items-center gap-1.5" aria-label="Training cycle">
+            {
+              phases.map((p, i) => (
+                <li class="flex items-center gap-1.5">
+                  <span
+                    data-phase={p.key}
+                    class="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-slate-950/60 px-2.5 py-1 font-mono text-xs text-slate-400 transition-colors duration-200 data-[on]:border-accent data-[on]:bg-accent-soft data-[on]:text-accent"
+                  >
+                    {p.label}
+                    <InfoTip text={p.info} align={i === phases.length - 1 ? "right" : "center"} below />
+                  </span>
+                  {i < phases.length - 1 && <span class="text-xs text-slate-600" aria-hidden="true">→</span>}
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+
+        <div data-spot="network" class="relative mt-4 h-[72vh] min-h-[520px] overflow-hidden rounded-2xl border border-white/10 bg-slate-900">
+          <LossLandscape interactive />
+          <NeuralNetwork interactive />
+        </div>
+
+        <!-- Surface controls -->
+        <div class="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-xs">
+          <div data-spot="slice" class="-m-1.5 flex flex-wrap items-center gap-2 rounded-2xl p-1.5" role="group" aria-label="Loss slice">
+            <span class="inline-flex items-center gap-1.5 font-bold uppercase tracking-widest text-slate-400">
+              Loss slice
+              <InfoTip align="left" text="2-D plane through θ. Click the active slice again to resample it." />
+            </span>
+            {
+              slices.map((s) => (
+                <span class="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-ls-kind={s.kind}
+                    aria-pressed={s.kind === "blend" ? "true" : "false"}
+                    class="rounded-full border border-white/15 bg-slate-950/60 px-3 py-1 font-semibold text-slate-300 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
+                  >
+                    {s.label}
+                  </button>
+                  <InfoTip text={s.info} />
+                </span>
+              ))
+            }
+          </div>
+          <span data-spot="reset" class="-m-1.5 inline-flex items-center gap-1.5 rounded-full p-1.5">
+            <button
+              type="button"
+              data-nn-reset
+              class="rounded-full border border-white/15 bg-slate-950/60 px-3 py-1 font-semibold text-slate-300 transition hover:border-accent hover:text-accent"
+            >
+              ↻ New run
+            </button>
+            <InfoTip align="right" text="New dataset (spiral, rings or pinwheel), uniform init with variance 1/fan-in, LR back to 0.3." />
+          </span>
+        </div>
+
+        <!-- Key -->
+        <div class="reveal mt-6 flex flex-col gap-3 rounded-xl border border-white/10 bg-slate-950/50 px-5 py-4 text-xs text-slate-400">
+          <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <span class="w-14 font-bold uppercase tracking-widest text-slate-300">Net</span>
+            {
+              netKey.map((k) => (
+                <span class="inline-flex items-center gap-2">
+                  <span class:list={["h-2 w-4 rounded-full", k.swatch]} />
+                  {k.text}
+                </span>
+              ))
+            }
+          </div>
+          <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <span class="inline-flex w-14 items-center gap-1 font-bold uppercase tracking-widest text-slate-300">
+              Map
+              <InfoTip align="left" text="Loss on 40 fixed training points over a 56×34 grid, recomputed each cycle. Training also moves θ off the plane, so the surface re-slices as it goes." />
+            </span>
+            {
+              mapKey.map((k) => (
+                <span class="inline-flex items-center gap-2">
+                  <span class:list={["h-2 w-4 rounded-full", k.swatch]} />
+                  {k.text}
+                </span>
+              ))
+            }
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Decision regions ── -->
+    <section id="regions" class="border-t border-white/5 bg-[#131d33] py-14">
+      <div data-stagger class="mx-auto max-w-6xl px-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <h2 class="flex items-center gap-2 text-2xl font-semibold text-white">
+            Decision regions
+            <InfoTip align="left" text="argmax over the input plane, shaded by confidence; white = boundaries. 10% label noise." />
+          </h2>
+          <div data-spot="split" class="-m-1.5 flex items-center gap-2 rounded-full p-1.5 text-xs" role="group" aria-label="Points shown">
+            {
+              [
+                { key: "train", label: "Train" },
+                { key: "test", label: "Test" },
+              ].map((o) => (
+                <button
+                  type="button"
+                  data-db-set={o.key}
+                  aria-pressed={o.key === "train" ? "true" : "false"}
+                  class="rounded-full border border-white/15 bg-slate-950/60 px-3 py-1 font-semibold text-slate-200 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
+                >
+                  {o.label}
+                </button>
+              ))
+            }
+          </div>
+        </div>
+
+        <div class="relative mt-4 aspect-[3/2] w-full max-w-4xl overflow-hidden rounded-2xl border border-white/10 bg-slate-950">
+          <DecisionBoundary />
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Telemetry ── -->
+    <section id="telemetry" class="border-t border-white/5 bg-slate-900 py-14">
+      <div class="mx-auto max-w-6xl px-6">
+        <h2 class="mb-5 text-2xl font-semibold text-white">Telemetry</h2>
+        <div class="reveal"><ModelStats /></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-white/5 bg-slate-950">
+    <div class="mx-auto flex max-w-6xl items-center justify-between px-6 py-8 text-sm">
+      <a href="/" class="transition hover:text-accent">← Portfolio</a>
+      <p>© {new Date().getFullYear()} {site.name}</p>
+    </div>
+  </footer>
+
+  <script>
+    // Light up the phase the animation is in.
+    const pills = document.querySelectorAll<HTMLElement>("[data-phase]");
+    const show = (phase: string) => pills.forEach((p) => p.toggleAttribute("data-on", p.dataset.phase === phase));
+    window.addEventListener("nn:phase", (e) => show((e as CustomEvent<string>).detail));
+    const initial = (window as unknown as { __nnPhase?: string }).__nnPhase;
+    if (initial) show(initial);
+
+    // Controls list: scroll to the control, then pulse a glow around it (and show a hint chip
+    // on the network for the controls that live on the canvas).
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    function spotlight(el: Element) {
+      el.classList.remove("spotlight");
+      void (el as HTMLElement).offsetWidth; // restart the animation if it is already running
+      el.classList.add("spotlight");
+      el.addEventListener("animationend", () => el.classList.remove("spotlight"), { once: true });
+    }
+    function showHint(panel: HTMLElement, text: string) {
+      panel.querySelector("[data-hint-chip]")?.remove();
+      const chip = document.createElement("div");
+      chip.dataset.hintChip = "";
+      chip.className =
+        "hint-chip pointer-events-none absolute left-1/2 top-5 z-[4] -translate-x-1/2 rounded-full border border-accent/60 bg-slate-950/90 px-4 py-1.5 text-sm font-semibold text-accent shadow-lg shadow-black/50";
+      chip.textContent = text;
+      panel.appendChild(chip);
+      chip.addEventListener("animationend", () => chip.remove(), { once: true });
+    }
+    // Run fn once the smooth scroll has settled (scrollend where supported, else a timeout).
+    function afterScroll(fn: () => void) {
+      let done = false;
+      const run = () => {
+        if (done) return;
+        done = true;
+        fn();
+      };
+      if ("onscrollend" in window) window.addEventListener("scrollend", run, { once: true });
+      setTimeout(run, reduceMotion ? 0 : 900);
+    }
+    document.querySelectorAll<HTMLAnchorElement>("[data-goto]").forEach((link) =>
+      link.addEventListener("click", (e) => {
+        const target = document.querySelector<HTMLElement>(`[data-spot="${link.dataset.goto}"]`);
+        if (!target) return;
+        e.preventDefault();
+        const r = target.getBoundingClientRect();
+        const alreadyInView = r.top >= 80 && r.bottom <= window.innerHeight;
+        target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+        const go = () => {
+          if (link.dataset.signal) {
+            window.dispatchEvent(new CustomEvent(link.dataset.signal));
+          } else {
+            const mark = link.dataset.mark ? document.querySelector(link.dataset.mark) : null;
+            spotlight(mark ?? target);
+          }
+          if (link.dataset.hint) showHint(target, link.dataset.hint);
+        };
+        if (alreadyInView) go();
+        else afterScroll(go);
+      }),
+    );
+  </script>
+</Layout>

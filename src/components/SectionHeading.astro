@@ -7,7 +7,7 @@ const { title, light = false } = Astro.props;
 ---
 
 <!-- Heading with a rule; anything passed in (e.g. a button) sits at the end of the row -->
-<div class="mb-10 flex items-center gap-4">
+<div class="reveal mb-10 flex items-center gap-4">
   <h2
     class:list={[
       "flex flex-1 items-center gap-4 text-2xl font-semibold tracking-tight",
@@ -15,7 +15,7 @@ const { title, light = false } = Astro.props;
     ]}
   >
     {title}
-    <span class:list={["h-px flex-1", light ? "bg-slate-600/50" : "bg-white/10"]}></span>
+    <span class:list={["reveal-rule h-px flex-1", light ? "bg-slate-600/50" : "bg-white/10"]}></span>
   </h2>
   <slot />
 </div>

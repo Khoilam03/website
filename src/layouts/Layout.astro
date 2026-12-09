@@ -24,22 +24,34 @@ const { title = `${site.name} — ${site.role}`, description = site.description 
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
     <meta name="theme-color" content="#020617" />
+    <!-- Mark JS as running before first paint, so scroll-reveal elements start hidden without a flash -->
+    <script is:inline>document.documentElement.classList.add("js");</script>
   </head>
   <body>
     <slot />
     <script>
+      // Scroll reveal (styles in global.css): .reveal elements animate in when they scroll into
+      // view; the children of a [data-stagger] element animate in one after another.
+      const STAGGER_MS = 80;
       const observer = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (entry.isIntersecting) {
-              entry.target.classList.add("visible");
-              observer.unobserve(entry.target);
+            if (!entry.isIntersecting) continue;
+            const el = entry.target as HTMLElement;
+            observer.unobserve(el);
+            if (el.hasAttribute("data-stagger")) {
+              Array.from(el.children).forEach((child, i) => {
+                (child as HTMLElement).style.setProperty("--d", `${Math.min(i, 8) * STAGGER_MS}ms`);
+                child.classList.add("visible");
+              });
+            } else {
+              el.classList.add("visible");
             }
           }
         },
-        { threshold: 0.1 },
+        { threshold: 0.12, rootMargin: "0px 0px -8% 0px" },
       );
-      document.querySelectorAll(".reveal").forEach((el) => observer.observe(el));
+      document.querySelectorAll(".reveal, [data-stagger]").forEach((el) => observer.observe(el));
     </script>
   </body>
 </html>

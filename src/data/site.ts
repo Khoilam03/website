@@ -7,7 +7,7 @@ export const site = {
   name: "Khoi Lam",
   role: "Data & AI Engineer",
   tagline:
-    "I apply data analytics, machine learning, and LLM-powered applications to improve real-world decision-making and operational efficiency.",
+    "Applying data analytics, machine learning, and LLM-powered applications to improve real-world decision-making and operational efficiency.",
   description:
     "Khoi Lam — data and AI professional working across analytics, forecasting, machine learning, and AI-enabled applications.",
   email: "khoi.lam1123@gmail.com",

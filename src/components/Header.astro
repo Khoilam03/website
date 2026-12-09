@@ -1,12 +1,13 @@
 ---
 import { site } from "../data/site";
 
+// Absolute ("/#…") so the links also work from other pages, such as /model.
 const links = [
-  { label: "Home", href: "#top" },
-  { label: "About", href: "#about" },
-  { label: "Experience", href: "#experience" },
-  { label: "Projects", href: "#projects" },
-  { label: "Contact", href: "#contact" },
+  { label: "Home", href: "/#top" },
+  { label: "About", href: "/#about" },
+  { label: "Experience", href: "/#experience" },
+  { label: "Projects", href: "/#projects" },
+  { label: "Contact", href: "/#contact" },
 ];
 
 const initials = site.name
@@ -22,7 +23,7 @@ const initials = site.name
 >
   <nav class="mx-auto flex h-20 max-w-5xl items-center justify-between px-6">
     <a
-      href="#top"
+      href="/#top"
       class="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 text-sm font-bold text-white transition hover:border-accent hover:text-accent"
       aria-label="Back to top"
     >

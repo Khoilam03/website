@@ -4,9 +4,6 @@ import Header from "../components/Header.astro";
 import SectionHeading from "../components/SectionHeading.astro";
 import NeuralNetwork from "../components/NeuralNetwork.astro";
 import LossLandscape from "../components/LossLandscape.astro";
-import ModelStats from "../components/ModelStats.astro";
-import DecisionBoundary from "../components/DecisionBoundary.astro";
-import SectionToggle from "../components/SectionToggle.astro";
 import { site } from "../data/site";
 
 const year = new Date().getFullYear();
@@ -16,7 +13,7 @@ const year = new Date().getFullYear();
   <Header />
 
   <main>
-    <!-- ── Hero: live neural network over a loss-landscape map ── -->
+    <!-- ── Hero: live neural network over a loss-landscape map (display only; /model has the controls) ── -->
     <section id="top" class="relative overflow-hidden bg-slate-900">
       <LossLandscape />
       <NeuralNetwork />
@@ -75,29 +72,55 @@ const year = new Date().getFullYear();
           </div>
         </div>
       </div>
+
+      <!-- Deep-dive button: opens the interactive page about the model in the background -->
+      <a
+        href="/model"
+        target="_blank"
+        rel="noopener"
+        aria-label="Deep dive: explore the live neural network running behind this page (opens in a new tab)"
+        class="group absolute bottom-8 right-6 z-[3] flex h-14 w-14 items-center justify-center sm:right-10"
+      >
+        <span aria-hidden="true" class="beacon absolute inset-0 rounded-full border-2 border-accent"></span>
+        <span aria-hidden="true" class="beacon beacon-late absolute inset-0 rounded-full border-2 border-accent"></span>
+        <span
+          class="relative flex h-14 w-14 items-center justify-center rounded-full border border-accent/80 bg-slate-950/85 text-accent shadow-[0_0_24px_rgb(56_209_230/0.45)] backdrop-blur transition duration-200 group-hover:scale-110 group-hover:bg-accent group-hover:text-slate-950 group-focus-visible:scale-110 group-focus-visible:bg-accent group-focus-visible:text-slate-950"
+        >
+          <!-- a tiny neural network -->
+          <svg class="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+            <path d="M5 6.5 12 4M5 6.5 12 12M5 17.5 12 12M5 17.5 12 20M5 6.5 12 20M5 17.5 12 4M12 4l7 8M12 12h7M12 20l7-8" opacity="0.55"></path>
+            <circle cx="5" cy="6.5" r="2" fill="currentColor"></circle>
+            <circle cx="5" cy="17.5" r="2" fill="currentColor"></circle>
+            <circle cx="12" cy="4" r="1.8" fill="currentColor"></circle>
+            <circle cx="12" cy="12" r="1.8" fill="currentColor"></circle>
+            <circle cx="12" cy="20" r="1.8" fill="currentColor"></circle>
+            <circle cx="19" cy="12" r="2.2" fill="currentColor"></circle>
+          </svg>
+        </span>
+        <span
+          role="tooltip"
+          class="pointer-events-none invisible absolute bottom-full right-0 mb-4 w-64 translate-y-1 rounded-xl border border-accent/40 bg-slate-950/95 px-4 py-3 text-left text-sm leading-snug text-slate-200 opacity-0 shadow-2xl shadow-black/60 transition duration-200 group-hover:visible group-hover:translate-y-0 group-hover:opacity-100 group-focus-visible:visible group-focus-visible:translate-y-0 group-focus-visible:opacity-100"
+        >
+          <span class="mb-1 block font-bold text-white">What's moving back there?</span>
+          A real neural network, training live in your browser.
+          <span class="mt-1.5 block font-semibold text-accent">Open the sandbox and play with it ↗</span>
+          <span class="mt-0.5 block text-xs text-slate-400">Opens in a new tab</span>
+        </span>
+      </a>
     </section>
 
-    <!-- ── About: the live model's statistics in the background ── -->
-    <section id="about" class="relative overflow-hidden border-t border-white/5 bg-[#131d33] py-28">
-      <!-- Live model stats: span the whole section, barely visible behind the content -->
-      <div data-bg="about" inert class="pointer-events-none absolute inset-0 select-none opacity-[0.12] transition-opacity duration-700">
-        <ModelStats />
-      </div>
-
-      <div class="pointer-events-none relative mx-auto max-w-5xl px-6">
-        <div class="pointer-events-auto">
-          <SectionHeading title="About"><SectionToggle section="about" name="about page" /></SectionHeading>
-        </div>
-        <div>
-          <div data-content="about" class="reveal pointer-events-auto relative">
+    <!-- ── About ── -->
+    <section id="about" class="border-t border-white/5 bg-[#131d33] py-28">
+      <div class="mx-auto max-w-5xl px-6">
+        <SectionHeading title="About" />
         <div class="grid gap-12 md:grid-cols-[3fr_2fr]">
-          <div class="space-y-4 text-lg font-semibold leading-relaxed text-slate-50 [text-shadow:0_1px_10px_rgb(15_23_42_/_0.95)]">
+          <div data-stagger class="space-y-4 text-lg font-semibold leading-relaxed text-slate-50 [text-shadow:0_1px_10px_rgb(15_23_42_/_0.95)]">
             {site.about.map((p) => <p>{p}</p>)}
           </div>
           <div class="space-y-8">
             <div>
-              <h3 class="mb-4 text-base font-bold uppercase tracking-widest text-slate-200">Education</h3>
-              <ul class="space-y-4">
+              <h3 class="reveal mb-4 text-base font-bold uppercase tracking-widest text-slate-200">Education</h3>
+              <ul data-stagger class="space-y-4">
                 {
                   site.education.map((e) => (
                     <li class="flex items-center gap-5 rounded-2xl border border-white/10 bg-slate-900/80 p-5 backdrop-blur-sm">
@@ -120,8 +143,8 @@ const year = new Date().getFullYear();
             {
               site.certifications.length > 0 && (
                 <div>
-                  <h3 class="mb-4 text-base font-bold uppercase tracking-widest text-slate-200">Certifications</h3>
-                  <ul class="space-y-3">
+                  <h3 class="reveal mb-4 text-base font-bold uppercase tracking-widest text-slate-200">Certifications</h3>
+                  <ul data-stagger class="space-y-3">
                     {
                       site.certifications.map((c) => (
                         <li class="flex items-center gap-5 rounded-2xl border border-white/10 bg-slate-900/80 p-5 backdrop-blur-sm">
@@ -142,7 +165,7 @@ const year = new Date().getFullYear();
           </div>
         </div>
 
-        <div class="mt-16 grid gap-8 sm:grid-cols-2">
+        <div data-stagger class="mt-16 grid gap-8 sm:grid-cols-2">
           {
             site.skills.map((g) => (
               <div>
@@ -156,36 +179,25 @@ const year = new Date().getFullYear();
             ))
           }
         </div>
-
-          </div>
-        </div>
       </div>
     </section>
 
     <!-- ── Experience: company logos on a timeline ── -->
-    <section id="experience" class="relative overflow-hidden border-t border-white/5 bg-slate-900 py-28">
-      <!-- The classifier's data and decision boundary, barely visible behind the content -->
-      <div data-bg="experience" inert class="pointer-events-none absolute inset-0 select-none opacity-[0.08] transition-opacity duration-700">
-        <DecisionBoundary />
-      </div>
-
-      <div class="pointer-events-none relative mx-auto max-w-5xl px-6">
-        <div class="pointer-events-auto">
-          <SectionHeading title="Experience"><SectionToggle section="experience" name="experience page" /></SectionHeading>
-        </div>
-        <div data-content="experience" class="reveal pointer-events-auto relative">
+    <section id="experience" class="border-t border-white/5 bg-[#0c1426] py-28">
+      <div class="mx-auto max-w-5xl px-6">
+        <SectionHeading title="Experience" />
         <ol class="relative ml-6 space-y-14 border-l border-white/10">
           {
             site.experience.map((job) => (
-              <li class="relative pl-12">
-                <div class="absolute -left-6 top-0 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl bg-white p-1.5 shadow-lg shadow-black/30 ring-4 ring-slate-900">
+              <li class="reveal relative pl-12" data-reveal="left">
+                <div class="absolute -left-6 top-0 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl bg-white p-1.5 shadow-lg shadow-black/30 ring-4 ring-[#0c1426]">
                   {job.logo ? (
                     <img src={job.logo} alt={`${job.company} logo`} class="h-full w-full object-contain" loading="lazy" />
                   ) : (
                     <span class="text-sm font-bold text-slate-900">{job.company.slice(0, 2)}</span>
                   )}
                 </div>
-                <p class="font-mono text-xs uppercase tracking-widest text-slate-500">
+                <p class="font-mono text-xs uppercase tracking-widest text-white">
                   {job.period} · {job.location}
                 </p>
                 <h3 class="mt-2 text-lg font-semibold text-white">
@@ -215,15 +227,14 @@ const year = new Date().getFullYear();
             ))
           }
         </ol>
-        </div>
       </div>
     </section>
 
     <!-- ── Projects: light section so the cards stand out ── -->
     <section id="projects" class="bg-slate-400 py-28 text-slate-600">
-      <div class="reveal mx-auto max-w-5xl px-6">
+      <div class="mx-auto max-w-5xl px-6">
         <SectionHeading title="Projects" light />
-        <div class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        <div data-stagger class="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {
             site.projects.map((p) => (
               <article class="group flex flex-col rounded-xl border border-slate-200 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:border-cyan-500/60 hover:shadow-xl hover:shadow-cyan-900/10">
@@ -259,7 +270,7 @@ const year = new Date().getFullYear();
 
     <!-- ── Contact: dark, static, quiet ── -->
     <section id="contact" class="bg-slate-950 py-32 text-center">
-      <div class="mx-auto max-w-3xl px-6">
+      <div data-stagger class="mx-auto max-w-3xl px-6">
         <p class="font-mono text-sm text-slate-500">What's next?</p>
         <h2 class="mt-4 text-4xl font-bold tracking-tight text-white sm:text-5xl">Let's work together</h2>
         <p class="mx-auto mt-6 max-w-lg text-lg leading-relaxed">
@@ -419,25 +430,5 @@ const year = new Date().getFullYear();
         }
       });
     }
-
-    // "Hide the … page" buttons: fade a section's content out to reveal its live background.
-    document.querySelectorAll<HTMLButtonElement>("[data-hide-toggle]").forEach((btn) => {
-      const id = btn.dataset.hideToggle!;
-      const bg = document.querySelector<HTMLElement>(`[data-bg="${id}"]`)!;
-      const content = document.querySelector<HTMLElement>(`[data-content="${id}"]`)!;
-      const label = btn.querySelector<HTMLElement>("[data-label]")!;
-      btn.addEventListener("click", () => {
-        const hide = btn.getAttribute("aria-pressed") !== "true";
-        btn.setAttribute("aria-pressed", String(hide));
-        label.textContent = hide ? btn.dataset.show! : btn.dataset.hide!;
-        bg.style.opacity = hide ? "1" : "";
-        bg.style.pointerEvents = hide ? "auto" : "";
-        bg.style.userSelect = hide ? "auto" : "";
-        bg.inert = !hide;
-        content.style.opacity = hide ? "0" : "";
-        content.style.pointerEvents = hide ? "none" : "";
-        content.inert = hide;
-      });
-    });
   </script>
 </Layout>

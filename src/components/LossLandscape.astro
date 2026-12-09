@@ -5,54 +5,21 @@
 // directions… see the slice picker). Contours show that loss,
 // the arrow is the model itself pointing downhill, and the trail is where training has taken
 // it on this slice. The terrain keeps shifting because training also moves the model in all
-// the directions the slice does not show. Dragging the arrow moves the model's weights.
+// the directions the slice does not show.
+// With interactive = true (the model page) the arrow can be dragged to move the model's
+// weights. The slice picker ([data-ls-kind]) and reset ([data-nn-reset]) buttons live on that
+// page; this script wires up any it finds.
+interface Props {
+  interactive?: boolean;
+}
+const { interactive = false } = Astro.props;
 ---
 
 <canvas id="loss-map" aria-hidden="true" class="pointer-events-none absolute inset-0 h-full w-full"></canvas>
 <!-- The arrow gets its own layer above the hero's dark text gradient so it stays bright -->
 <canvas id="loss-marker" aria-hidden="true" class="pointer-events-none absolute inset-0 z-[1] h-full w-full"></canvas>
 <!-- Invisible grab handle that follows the arrow -->
-<div id="loss-handle" aria-hidden="true" class="absolute left-0 top-0 z-[3] h-11 w-11 cursor-grab touch-none rounded-full"></div>
-
-<!-- Pick a slice (click the selected one again for a new slice of that kind); reset training -->
-<div class="absolute bottom-10 right-4 z-[3] flex flex-wrap items-center justify-end gap-1.5 text-xs sm:bottom-5" role="group" aria-label="Loss map slice">
-  <!-- Key for the shading: bright = low loss (valley), dark = high loss (peak) -->
-  <span class="mr-3 inline-flex items-center gap-1.5 text-[10px] text-slate-400" aria-label="Shading: bright is low loss, dark is high loss">
-    low
-    <span class="h-2 w-14 rounded-full border border-white/15 bg-gradient-to-r from-[rgb(56_209_230/0.35)] to-transparent"></span>
-    high loss
-  </span>
-  <span class="mr-1 text-[10px] font-bold uppercase tracking-widest text-slate-400">Loss slice</span>
-  {
-    [
-      {
-        kind: "blend",
-        label: "filter-normalized random",
-        title: "Filter-normalized random directions (Li et al., 2018): each axis moves every weight by its own random amount",
-      },
-      { kind: "random-weights", label: "2 random weights", title: "Two single weights picked at random; all others frozen" },
-      { kind: "moving-weights", label: "2 most-moving", title: "The two single weights training is changing fastest" },
-    ].map((o) => (
-      <button
-        type="button"
-        data-ls-kind={o.kind}
-        title={o.title}
-        aria-pressed={o.kind === "blend" ? "true" : "false"}
-        class="rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-1 font-semibold text-slate-300 transition hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent"
-      >
-        {o.label}
-      </button>
-    ))
-  }
-  <button
-    type="button"
-    data-nn-reset
-    title="Start a new training run (new data, fresh weights)"
-    class="ml-2 rounded-full border border-white/15 bg-slate-900/70 px-2.5 py-1 font-semibold text-slate-300 transition hover:border-accent hover:text-accent"
-  >
-    ↻ new run
-  </button>
-</div>
+{interactive && <div id="loss-handle" aria-hidden="true" class="absolute left-0 top-0 z-[3] h-11 w-11 cursor-grab touch-none rounded-full" />}
 
 <script>
   type Landscape = {
@@ -80,7 +47,7 @@
   const ctx = canvas.getContext("2d")!;
   const marker = document.getElementById("loss-marker") as HTMLCanvasElement;
   const mctx = marker.getContext("2d")!;
-  const handle = document.getElementById("loss-handle") as HTMLDivElement;
+  const handle = document.getElementById("loss-handle") as HTMLDivElement | null;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let W = 0;
@@ -175,35 +142,37 @@
     const r = canvas.getBoundingClientRect();
     return { x: Math.max(8, Math.min(W - 8, e.clientX - r.left)), y: Math.max(8, Math.min(H - 8, e.clientY - r.top)) };
   };
-  handle.addEventListener("pointerenter", () => (handleHover = true));
-  handle.addEventListener("pointerleave", () => (handleHover = false));
-  handle.addEventListener("pointerdown", (e) => {
-    if (!land) return;
-    dragging = true;
-    dragPos = local(e);
-    handle.setPointerCapture(e.pointerId);
-    handle.style.cursor = "grabbing";
-    e.preventDefault();
-  });
-  handle.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
-    dragPos = local(e);
-    drawMarker();
-  });
-  const endDrag = (e: PointerEvent) => {
-    if (!dragging || !land) return;
-    dragging = false;
-    handle.style.cursor = "";
-    const p = local(e);
-    const a = toA(p.x);
-    const b = toB(p.y);
-    shownPos = { a, b };
-    fromPos = { a, b };
-    window.dispatchEvent(new CustomEvent("map:drop", { detail: { a, b } }));
-    drawMarker();
-  };
-  handle.addEventListener("pointerup", endDrag);
-  handle.addEventListener("pointercancel", endDrag);
+  if (handle) {
+    handle.addEventListener("pointerenter", () => (handleHover = true));
+    handle.addEventListener("pointerleave", () => (handleHover = false));
+    handle.addEventListener("pointerdown", (e) => {
+      if (!land) return;
+      dragging = true;
+      dragPos = local(e);
+      handle.setPointerCapture(e.pointerId);
+      handle.style.cursor = "grabbing";
+      e.preventDefault();
+    });
+    handle.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      dragPos = local(e);
+      drawMarker();
+    });
+    const endDrag = (e: PointerEvent) => {
+      if (!dragging || !land) return;
+      dragging = false;
+      handle.style.cursor = "";
+      const p = local(e);
+      const a = toA(p.x);
+      const b = toB(p.y);
+      shownPos = { a, b };
+      fromPos = { a, b };
+      window.dispatchEvent(new CustomEvent("map:drop", { detail: { a, b } }));
+      drawMarker();
+    };
+    handle.addEventListener("pointerup", endDrag);
+    handle.addEventListener("pointercancel", endDrag);
+  }
 
   // Is the point on top of the hero's actual text or buttons? (Each child of the text block is
   // only as wide as its content, so this leaves the empty space between and beside them free.)
@@ -230,8 +199,10 @@
     const p = dragging ? dragPos : { x: toX(shownPos.a), y: toY(shownPos.b) };
 
     // keep the invisible handle on the arrow (but never over the hero text)
-    handle.style.transform = `translate(${p.x - 22}px, ${p.y - 22}px)`;
-    handle.style.pointerEvents = !dragging && overHeroText(p.x, p.y) ? "none" : "auto";
+    if (handle) {
+      handle.style.transform = `translate(${p.x - 22}px, ${p.y - 22}px)`;
+      handle.style.pointerEvents = !dragging && overHeroText(p.x, p.y) ? "none" : "auto";
+    }
 
     // trail: where training has taken the model on this slice
     if (!dragging && land.trail.length > 1) {
@@ -335,7 +306,7 @@
     }),
   );
   // Reset: start a new training run
-  document.querySelector<HTMLButtonElement>("[data-nn-reset]")!.addEventListener("click", () =>
+  document.querySelector<HTMLButtonElement>("[data-nn-reset]")?.addEventListener("click", () =>
     window.dispatchEvent(new CustomEvent("nn:reset-request")),
   );
 

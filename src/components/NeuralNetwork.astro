@@ -16,10 +16,22 @@
 //   nn:backprop — one training cycle finished (progress = 0 → 1 from the real training loss)
 //   nn:toggle   — the model changed: neuron toggled (cycle rewound and redone) or dropout changed (restart)
 //   nn:stats    — statistics for the About section
-//   nn:boundary — predictions over the plane + data, for the Experience section
+//   nn:boundary — predictions over the plane + data, for the model page's prediction map
+//   nn:phase    — the animation moved to another phase (forward / loss / backward / update)
+//
+// With interactive = false (the home page) the network is display-only: no neuron clicks.
+interface Props {
+  interactive?: boolean;
+}
+const { interactive = false } = Astro.props;
 ---
 
-<canvas id="nn-canvas" aria-hidden="true" class="absolute inset-0 h-full w-full"></canvas>
+<canvas
+  id="nn-canvas"
+  aria-hidden="true"
+  data-interactive={String(interactive)}
+  class:list={["absolute inset-0 h-full w-full", !interactive && "pointer-events-none"]}
+></canvas>
 
 <script>
   const CYAN = "56, 209, 230";
@@ -37,12 +49,12 @@
   // LR_START with fresh weights (a new run or a restart) and when the visitor drags the model
   // to a new spot on the map (a warm restart).
   const LR_START = 0.3;
-  const LR_PATIENCE = 3; // cycles (≈ 5 epochs) without enough improvement before halving
+  const LR_PATIENCE = 3; // cycles (≈ 2.4 epochs) without enough improvement before halving
   const LR_THRESHOLD = 0.03; // "improved" = loss at least 3 % below the best so far
   const LR_FACTOR = 0.5;
   const LR_MIN = 0.02;
   const BATCH = 8; // mini-batch size
-  const STEPS_PER_CYCLE = 40; // gradient steps between animation frames
+  const STEPS_PER_CYCLE = 20; // gradient steps between animation frames
   const LOSS_END = 0.5; // the progress target: training loss (cross-entropy)
   const TRAIN_N = 200;
   const TEST_N = 150;
@@ -57,8 +69,9 @@
   const canvas = document.getElementById("nn-canvas") as HTMLCanvasElement;
   const ctx = canvas.getContext("2d")!;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const interactive = canvas.dataset.interactive === "true";
 
-  const rand = (a: number, b: number) => a + Math.random() * (b - a);
+  const rand =(a: number, b: number) => a + Math.random() * (b - a);
 
   // Training randomness (which samples go in each mini-batch, which neurons dropout hits) comes
   // from a seeded generator, re-seeded at the start of every cycle from the run and the step
@@ -229,6 +242,7 @@
     stepSize = 0;
     record();
     logEvent(`Run ${runNumber} · ${reason}`);
+    stateTime = Date.now(); // a new run is newer than any state saved before it
   }
   function emitStats() {
     const params = (counts: number[]) => counts.reduce((s, n, l) => (l ? s + n * counts[l - 1] + n : s), 0);
@@ -869,6 +883,88 @@
     maxDelta = deltas.map((d) => Math.max(1e-6, ...d.map(Math.abs)));
   }
 
+  // ── One model across pages and tabs ──────────────────────
+  // The home page and the sandbox (/model, opened in a new tab) must show the same model. At
+  // the end of every cycle the tab being looked at saves the full state (weights, data, run,
+  // learning-rate schedule, history, loss-map slice) to localStorage. A page that boots, or a
+  // tab that comes back into view, picks up a newer state from another tab. Training is
+  // seeded, so a restored model then carries on exactly as it would have in the other tab.
+  const STATE_KEY = "nn-state-v1";
+  const STATE_FRESH_MS = 30 * 60 * 1000; // older than this on boot: start a new run instead
+  const tabId = Math.random().toString(36).slice(2);
+  let stateTime = 0; // when this tab's state was last saved, loaded or started
+
+  function saveState() {
+    if (document.visibilityState !== "visible") return;
+    const s = {
+      savedAt: Date.now(),
+      tab: tabId,
+      LAYERS, on, W, B, data, test, pattern, runSeed, dropout,
+      steps, cycles, runNumber, runStartLoss, reachedTarget,
+      lr, lrBest: Number.isFinite(lrBest) ? lrBest : null, lrWait, lrCuts,
+      lossHist, accHist, stepHist, restarts, events,
+      moveAvg, weightHistory: weightHistory.slice(-12),
+      sliceKind, d1, d2, sliceWeights, anchorW, anchorB, view, savedSlices,
+      // the last point is the current position, which startLandscape() adds again on restore
+      trail: trail.slice(0, -1),
+    };
+    try {
+      localStorage.setItem(STATE_KEY, JSON.stringify(s));
+      stateTime = s.savedAt;
+    } catch {
+      // storage full or blocked: the pages just won't share the model
+    }
+  }
+  type Saved = ReturnType<typeof JSON.parse>;
+  function readState(): Saved | null {
+    try {
+      const raw = localStorage.getItem(STATE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+  // Adopt a saved state. Only if it has the same architecture as this screen would use.
+  function restoreState(s: Saved) {
+    if (!s || !Array.isArray(s.LAYERS) || s.LAYERS.join() !== layersFor(window.innerWidth).join()) return false;
+    LAYERS = s.LAYERS;
+    L = LAYERS.length;
+    ({ on, W, B, data, test, pattern, runSeed, dropout, steps, cycles, runNumber, runStartLoss, reachedTarget } = s);
+    ({ lr, lrWait, lrCuts, lossHist, accHist, stepHist, restarts, moveAvg } = s);
+    lrBest = s.lrBest ?? Infinity;
+    events.length = 0;
+    events.push(...s.events);
+    weightHistory.length = 0;
+    weightHistory.push(...s.weightHistory);
+    for (const k of Object.keys(savedSlices)) delete savedSlices[k as SliceKind];
+    Object.assign(savedSlices, s.savedSlices);
+    ({ sliceKind, d1, d2, sliceWeights, anchorW, anchorB, view, trail } = s);
+    resetPending = false;
+    lsJob = null;
+    evaluate();
+    startLandscape();
+    emitBoundary();
+    startCycle();
+    phase = "forward";
+    phaseStart = performance.now();
+    emitStats();
+    stateTime = s.savedAt;
+    return true;
+  }
+  // Coming back to this tab (or back to the page): take over a newer state from another tab.
+  function syncFromOtherTab() {
+    if (document.visibilityState !== "visible") return;
+    const s = readState();
+    if (s && s.tab !== tabId && s.savedAt > stateTime) restoreState(s);
+  }
+  // On boot: continue a recently saved model, if there is one.
+  function restoreFresh() {
+    const s = readState();
+    return !!s && Date.now() - s.savedAt < STATE_FRESH_MS && restoreState(s);
+  }
+  document.addEventListener("visibilitychange", syncFromOtherTab);
+  window.addEventListener("pageshow", (e) => e.persisted && syncFromOtherTab());
+
   // ── Layout ───────────────────────────────────────────────
   let cw = 0;
   let ch = 0;
@@ -892,8 +988,13 @@
     canvas.height = ch * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const layers = layersFor(cw);
-    if (layers.join() !== LAYERS.join()) {
+    // From the window width, not this canvas's, so the home page and the sandbox pick the same
+    // architecture and can share one model.
+    const layers = layersFor(window.innerWidth);
+    const booting = LAYERS.length === 0;
+    if (booting && restoreFresh()) {
+      // carried on from the model another page/tab was showing
+    } else if (layers.join() !== LAYERS.join()) {
       init(layers);
       emitBoundary(); // the class map shows the weights at the start of the cycle, as every cycle does
       startCycle();
@@ -950,6 +1051,7 @@
       // once there is real movement history, lock "2 most-moving" onto the actual fastest pair
       if (sliceKind === "moving-weights" && cycles === 2) chooseSlice("moving-weights", true);
       else startLandscape();
+      saveState(); // share the finished cycle with the other page / tab
     } else {
       startCycle();
       phase = "forward";
@@ -994,23 +1096,69 @@
     emit("nn:toggle", 0);
   }
 
-  canvas.addEventListener("pointermove", (e) => {
-    const r = canvas.getBoundingClientRect();
-    hover = neuronAt(e.clientX - r.left, e.clientY - r.top);
-    canvas.style.cursor = hover ? "pointer" : "";
-    if (reduceMotion) draw(0);
+  if (interactive) {
+    canvas.addEventListener("pointermove", (e) => {
+      const r = canvas.getBoundingClientRect();
+      hover = neuronAt(e.clientX - r.left, e.clientY - r.top);
+      canvas.style.cursor = hover ? "pointer" : "";
+      if (reduceMotion) draw(0);
+    });
+    canvas.addEventListener("pointerleave", () => {
+      hover = null;
+      canvas.style.cursor = "";
+      if (reduceMotion) draw(0);
+    });
+    canvas.addEventListener("click", (e) => {
+      const r = canvas.getBoundingClientRect();
+      const hit = neuronAt(e.clientX - r.left, e.clientY - r.top);
+      if (hit) toggle(hit.l, hit.n);
+      if (reduceMotion) draw(0);
+    });
+  }
+
+  // "nn:spotlight-neurons" (from the model page's controls list): pulse a ring around every
+  // neuron that can be clicked, i.e. the inputs and hidden layers.
+  const SPOT_MS = 2400;
+  let spotStart = -1;
+  window.addEventListener("nn:spotlight-neurons", () => {
+    spotStart = performance.now();
+    if (reduceMotion) {
+      // no animation loop: draw the rings once, and clear them when the time is up
+      draw(0);
+      setTimeout(() => draw(0), SPOT_MS);
+    }
   });
-  canvas.addEventListener("pointerleave", () => {
-    hover = null;
-    canvas.style.cursor = "";
-    if (reduceMotion) draw(0);
-  });
-  canvas.addEventListener("click", (e) => {
-    const r = canvas.getBoundingClientRect();
-    const hit = neuronAt(e.clientX - r.left, e.clientY - r.top);
-    if (hit) toggle(hit.l, hit.n);
-    if (reduceMotion) draw(0);
-  });
+  function drawSpotlight() {
+    if (spotStart < 0) return;
+    const s = (performance.now() - spotStart) / SPOT_MS;
+    if (s >= 1) {
+      spotStart = -1;
+      return;
+    }
+    // three pulses (same rhythm as the page's .spotlight glow), fading out at the end
+    const pulse = reduceMotion ? 1 : 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(s * Math.PI * 2 * 3));
+    const alpha = pulse * Math.min(1, (1 - s) / 0.15);
+    ctx.save();
+    ctx.strokeStyle = `rgba(${CYAN}, ${0.95 * alpha})`;
+    ctx.shadowColor = `rgba(${CYAN}, ${alpha})`;
+    ctx.shadowBlur = 12;
+    ctx.lineWidth = 2;
+    for (let l = 0; l < L - 1; l++)
+      for (const p of pos[l]) {
+        circle(p.x, p.y, R + 5 + (reduceMotion ? 0 : 2 * pulse));
+        ctx.stroke();
+      }
+    ctx.restore();
+  }
+
+  // Tell the page which phase the animation is in (the model page highlights it).
+  let shownPhase: Phase | null = null;
+  function emitPhase() {
+    if (phase === shownPhase) return;
+    shownPhase = phase;
+    (window as unknown as { __nnPhase: Phase }).__nnPhase = phase;
+    window.dispatchEvent(new CustomEvent("nn:phase", { detail: phase }));
+  }
 
   // ── Drawing ──────────────────────────────────────────────
   function dispWeight(l: number, j: number, i: number, kf: number) {
@@ -1257,6 +1405,7 @@
         }
       }
     }
+    drawSpotlight();
   }
 
   function frame(now: number) {
@@ -1270,6 +1419,7 @@
       nextPhase(now);
       t = 0;
     }
+    emitPhase();
     if (visible) {
       stepLandscape(); // one row of the loss map per frame
       draw(t);
@@ -1287,6 +1437,7 @@
 
   if (reduceMotion) {
     phase = "update";
+    emitPhase();
     draw(0);
   } else {
     phaseStart = performance.now();
