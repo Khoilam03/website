@@ -1,0 +1,1023 @@
+---
+// KF-bot (Khoi's Friend Bot): a long-form explainer of the chess engine project (github.com/Khoilam03/chess-model).
+// Every number on this page comes from the project's code, logs and docs/HOW_IT_WORKS.md.
+// To refresh the results after more training, edit `rounds` and `stats` below.
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import BackToPortfolio from "../components/BackToPortfolio.astro";
+import { site } from "../data/site";
+
+const repoUrl = "https://github.com/Khoilam03/chess-model";
+const asOf = "December 10, 2026";
+
+const stats = [
+  { value: "72.1M", label: "positions from strong human games" },
+  { value: "7.2M", label: "network parameters" },
+  { value: "≈2,450", label: "performance vs. Stockfish in training" },
+  { value: "1", label: "laptop GPU (RTX 4070, 8 GB)" },
+];
+
+const toc = [
+  { id: "overview", label: "The big picture" },
+  { id: "board", label: "How the board becomes numbers" },
+  { id: "network", label: "The neural network" },
+  { id: "supervised", label: "Stage 1: human games" },
+  { id: "search", label: "Thinking ahead: the search" },
+  { id: "stockfish", label: "Stage 2: playing Stockfish" },
+  { id: "learning", label: "What exactly it learns" },
+  { id: "teacher", label: "Why it works" },
+  { id: "results", label: "Results so far" },
+  { id: "engineering", label: "Making it fast" },
+];
+
+// ── Board illustration: the starting position, and three of the 20 input planes ──
+const startRows = ["rnbqkbnr", "pppppppp", "........", "........", "........", "........", "PPPPPPPP", "RNBQKBNR"];
+const glyph: Record<string, string> = {
+  K: "♚", Q: "♛", R: "♜", B: "♝", N: "♞", P: "♟",
+  k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟",
+};
+const board = startRows.map((row) => row.split(""));
+const plane = (test: (c: string, r: number) => boolean) =>
+  board.map((row, r) => row.map((c) => (test(c, r) ? 1 : 0)));
+const planes = [
+  { title: "Plane 0", caption: "location of my pawns", grid: plane((c) => c === "P") },
+  { title: "Plane 7", caption: "location of their knights", grid: plane((c) => c === "n") },
+  { title: "Plane 13", caption: "can I castle kingside? (all lit = yes, all dark = no)", grid: plane(() => true) },
+];
+
+const planeTable = [
+  ["0–5", "My pawns, knights, bishops, rooks, queens, king: 1 where the piece stands, 0 elsewhere"],
+  ["6–11", "The opponent's pawns, knights, bishops, rooks, queens, king"],
+  ["12", "The en-passant square, only if an en-passant capture is actually legal"],
+  ["13–16", "Castling rights: my kingside, my queenside, their kingside, their queenside (whole plane 1 or 0)"],
+  ["17", "1 if this exact position has already happened in the game (repetition)"],
+  ["18", "Moves since the last capture or pawn move, divided by 100 (the 50-move rule)"],
+  ["19", "All ones, which helps the convolutions find the edge of the board"],
+];
+
+const moveTable = [
+  ["Queen-style moves", "any distance in 8 directions, from every square", "1,456"],
+  ["Knight jumps", "8 jumps from every square, where they stay on the board", "336"],
+  ["Promotions", "3 directions × 8 files × 4 pieces", "88"],
+];
+
+// ── The search: the worked example from docs/HOW_IT_WORKS.md, one simulation per step ──
+type Row = { move: string; p: number; n: number; q: number; u: number; s: number; pick?: boolean; unvisited?: boolean };
+const steps: { title: string; fpu: string; rows: Row[]; outcome: string }[] = [
+  {
+    title: "Simulation 1",
+    fpu: "Nothing has been visited, so every move gets the root's own value, 0.10, as its assumed Q.",
+    rows: [
+      { move: "Nf3", p: 0.4, n: 0, q: 0.1, u: 0.7, s: 0.8, pick: true, unvisited: true },
+      { move: "Qh5", p: 0.3, n: 0, q: 0.1, u: 0.525, s: 0.625, unvisited: true },
+      { move: "d4", p: 0.2, n: 0, q: 0.1, u: 0.35, s: 0.45, unvisited: true },
+      { move: "other", p: 0.1, n: 0, q: 0.1, u: 0.175, s: 0.275, unvisited: true },
+    ],
+    outcome: "With every Q equal, the prior decides: Nf3 is explored. The network rates the position after Nf3 at −0.15 for Black, which is +0.15 for White.",
+  },
+  {
+    title: "Simulation 2",
+    fpu: "Unvisited moves now get FPU = (0.10 + 0.15) / 2 − 0.3 × √0.40 = −0.065: a bit worse than the average result so far.",
+    rows: [
+      { move: "Nf3", p: 0.4, n: 1, q: 0.15, u: 0.35, s: 0.5, pick: true },
+      { move: "Qh5", p: 0.3, n: 0, q: -0.065, u: 0.525, s: 0.46, unvisited: true },
+      { move: "d4", p: 0.2, n: 0, q: -0.065, u: 0.35, s: 0.285, unvisited: true },
+      { move: "other", p: 0.1, n: 0, q: -0.065, u: 0.175, s: 0.11, unvisited: true },
+    ],
+    outcome: "Nf3 still wins, so the search goes one level deeper below Nf3. That deeper path comes back +0.05, so Nf3 now has 2 visits with an average Q of 0.10.",
+  },
+  {
+    title: "Simulation 3",
+    fpu: "FPU = (0.10 + 0.15 + 0.05) / 3 − 0.3 × √0.40 = −0.09. Nf3's exploration bonus has shrunk because it already has 2 visits.",
+    rows: [
+      { move: "Nf3", p: 0.4, n: 2, q: 0.1, u: 0.33, s: 0.43 },
+      { move: "Qh5", p: 0.3, n: 0, q: -0.09, u: 0.74, s: 0.65, pick: true, unvisited: true },
+      { move: "d4", p: 0.2, n: 0, q: -0.09, u: 0.495, s: 0.405, unvisited: true },
+      { move: "other", p: 0.1, n: 0, q: -0.09, u: 0.247, s: 0.157, unvisited: true },
+    ],
+    outcome: "Qh5 finally gets a look. The network sees that Black's reply traps the queen and returns −0.60 for White.",
+  },
+  {
+    title: "Simulation 4",
+    fpu: "FPU = (0.10 + 0.15 + 0.05 − 0.60) / 4 − 0.3 × √0.70 = −0.33.",
+    rows: [
+      { move: "Nf3", p: 0.4, n: 2, q: 0.1, u: 0.4, s: 0.5, pick: true },
+      { move: "d4", p: 0.2, n: 0, q: -0.33, u: 0.61, s: 0.28, unvisited: true },
+      { move: "other", p: 0.1, n: 0, q: -0.33, u: 0.3, s: -0.02, unvisited: true },
+      { move: "Qh5", p: 0.3, n: 1, q: -0.6, u: 0.45, s: -0.15 },
+    ],
+    outcome: "One bad result and Qh5 drops to the bottom. From here, visits flow to whichever of Nf3 and d4 keeps coming back with good values. Qh5 is rechecked only when its bonus has grown large enough.",
+  },
+];
+
+const finalVisits = [
+  { move: "d4", prior: 20, share: 60, visits: 240 },
+  { move: "Nf3", prior: 40, share: 35, visits: 140 },
+  { move: "other", prior: 10, share: 3, visits: 12 },
+  { move: "Qh5", prior: 30, share: 2, visits: 8 },
+];
+
+// policy-loss example (section 8.1 of the doc)
+const lossRows = [
+  { move: "d4", share: "0.60", prob: "0.20", term: "0.97" },
+  { move: "Nf3", share: "0.35", prob: "0.40", term: "0.32" },
+  { move: "other", share: "0.03", prob: "0.10", term: "0.07" },
+  { move: "Qh5", share: "0.02", prob: "0.30", term: "0.02" },
+];
+
+// ── Results: one row per training round against Stockfish (from runs/selfplay/log.jsonl) ──
+const rounds = [
+  { round: 3, sf: 2200, w: 642, d: 81, l: 301, score: 66.7, perf: 2320, next: "→ 2300" },
+  { round: 4, sf: 2300, w: 652, d: 87, l: 285, score: 67.9, perf: 2430, next: "→ 2400" },
+  { round: 5, sf: 2400, w: 503, d: 154, l: 367, score: 56.6, perf: 2446, next: "stays 2400" },
+];
+
+const h2 = "scroll-mt-28 text-3xl font-bold tracking-tight text-white";
+const h3 = "mt-10 text-xl font-semibold text-white";
+const p = "mt-4 text-[17px] leading-relaxed text-slate-300";
+const card = "rounded-2xl border border-white/10 bg-slate-950/60";
+const num = (x: number) => (x > 0 ? x.toFixed(2) : x < 0 ? `−${Math.abs(x).toFixed(2)}` : "0.00");
+---
+
+<Layout
+  title={`KF-bot (Khoi's Friend Bot): a chess engine that learns · ${site.name}`}
+  description="How KF-bot works: a residual neural network and Monte Carlo tree search, trained on 72 million human positions and then by playing Stockfish, all on one laptop GPU."
+>
+  <Header />
+
+  <main>
+    <!-- ── Hero ── -->
+    <section class="relative overflow-hidden border-b border-white/5 bg-slate-950">
+      <div aria-hidden="true" class="pointer-events-none absolute inset-y-0 right-0 hidden w-1/2 opacity-[0.07] lg:block">
+        <div class="grid h-full grid-cols-8 grid-rows-8">
+          {Array.from({ length: 64 }, (_, i) => <div class:list={[(Math.floor(i / 8) + i) % 2 ? "bg-white" : ""]} />)}
+        </div>
+      </div>
+      <div class="relative mx-auto max-w-6xl px-6 pt-14 pb-16">
+        <BackToPortfolio />
+        <p class="mt-10 font-mono text-xs uppercase tracking-widest text-accent">Personal project · PyTorch · Reinforcement learning</p>
+        <h1 class="mt-3 text-5xl font-bold tracking-tight text-white sm:text-6xl">KF-bot</h1>
+        <p class="mt-2 font-mono text-sm tracking-wide text-slate-400">Khoi's Friend Bot</p>
+        <p class="mt-5 max-w-2xl text-xl leading-relaxed text-slate-200">
+          A chess engine I built that taught itself to play. It started by studying 900,000 games between strong human players,
+          then got better by playing thousands of games against Stockfish, all on one gaming laptop.
+        </p>
+        <div
+          class="mt-8 flex max-w-3xl flex-col gap-5 rounded-2xl border border-accent/30 bg-accent-soft p-6 sm:flex-row sm:items-center sm:justify-between sm:p-7"
+        >
+          <div>
+            <p class="text-xl font-semibold text-white">Play it yourself</p>
+            <p class="mt-1 text-sm leading-relaxed text-slate-300">
+              KF-bot runs right in your browser: the network and the search from this page, on your own device. Pick a
+              strength from casual to serious.
+            </p>
+          </div>
+          <a
+            href="/play"
+            class="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-slate-950 transition hover:brightness-110"
+          >
+            ♞ Play against KF-bot →
+          </a>
+        </div>
+        <div class="mt-6 flex flex-wrap gap-4">
+          <a
+            href={repoUrl}
+            target="_blank"
+            rel="noopener"
+            class="inline-flex items-center gap-2 rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:border-accent hover:text-accent"
+          >
+            View the code on GitHub ↗
+          </a>
+          <a
+            href="#overview"
+            class="inline-flex items-center gap-2 rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:border-accent hover:text-accent"
+          >
+            How it works ↓
+          </a>
+        </div>
+        <dl data-stagger class="mt-14 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {
+            stats.map((s) => (
+              <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
+                <dt class="sr-only">{s.label}</dt>
+                <dd class="text-3xl font-bold text-white">{s.value}</dd>
+                <dd class="mt-1 text-sm text-slate-400">{s.label}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <div class="mx-auto grid max-w-6xl gap-12 px-6 py-20 lg:grid-cols-[210px_minmax(0,1fr)]">
+      <!-- ── Table of contents ── -->
+      <nav aria-label="On this page" class="hidden lg:block">
+        <div class="sticky top-28">
+          <p class="text-xs font-bold uppercase tracking-widest text-slate-500">On this page</p>
+          <ol class="mt-4 space-y-1 border-l border-white/10 text-sm">
+            {
+              toc.map((t) => (
+                <li>
+                  <a
+                    href={`#${t.id}`}
+                    data-toc={t.id}
+                    class="-ml-px block border-l border-transparent py-1 pl-4 text-slate-400 transition hover:text-white data-[on]:border-accent data-[on]:text-accent"
+                  >
+                    {t.label}
+                  </a>
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+      </nav>
+
+      <article class="min-w-0 max-w-3xl">
+        <!-- ── 1. Overview ── -->
+        <section id="overview" data-section>
+          <h2 class:list={[h2, "reveal"]}>The big picture</h2>
+          <p class={p}>
+            KF-bot (Khoi's Friend Bot) is two things working together: a <strong class="text-white">neural network</strong> that looks at a
+            position and gives an instant first impression, and a <strong class="text-white">search</strong> that uses that
+            network hundreds of times to look ahead before every move. This is the same recipe as DeepMind's AlphaZero and the
+            open-source Leela Chess Zero, scaled down to run on one laptop.
+          </p>
+          <p class={p}>For any position, the network answers two questions at once:</p>
+          <div class="mt-6 grid gap-4 sm:grid-cols-2">
+            <div class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs uppercase tracking-widest text-accent">Policy</p>
+              <p class="mt-2 text-lg font-semibold text-white">Which moves look good?</p>
+              <p class="mt-2 text-sm leading-relaxed">A probability for every legal move: "e4 42%, d4 31%, Nf3 15%…"</p>
+            </div>
+            <div class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs uppercase tracking-widest text-accent">Value</p>
+              <p class="mt-2 text-lg font-semibold text-white">Who is winning?</p>
+              <p class="mt-2 text-sm leading-relaxed">Chances of a win, a draw and a loss for the player about to move.</p>
+            </div>
+          </div>
+          <p class={p}>It learned in two stages:</p>
+
+          <!-- pipeline diagram -->
+          <ol data-stagger class="mt-6 grid gap-3 md:grid-cols-[1fr_auto_1fr_auto_1.2fr] md:items-stretch">
+            <li class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs text-slate-500">Data</p>
+              <p class="mt-1 font-semibold text-white">912,451 human games</p>
+              <p class="mt-2 text-sm leading-relaxed">From the Lichess database, both players rated 2000+.</p>
+            </li>
+            <li aria-hidden="true" class="flex items-center justify-center text-2xl text-accent md:rotate-0 rotate-90">→</li>
+            <li class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs text-slate-500">Stage 1 · supervised</p>
+              <p class="mt-1 font-semibold text-white">Imitate the humans</p>
+              <p class="mt-2 text-sm leading-relaxed">Predict the move they played and who went on to win.</p>
+            </li>
+            <li aria-hidden="true" class="flex items-center justify-center text-2xl text-accent md:rotate-0 rotate-90">→</li>
+            <li class="rounded-2xl border border-accent/40 bg-accent-soft p-5">
+              <p class="font-mono text-xs text-accent">Stage 2 · reinforcement, repeats</p>
+              <p class="mt-1 font-semibold text-white">Play Stockfish, learn, repeat</p>
+              <p class="mt-2 text-sm leading-relaxed text-slate-300">
+                1,024 games per round, searching before every move. Train on what the search found and on how each game ended.
+              </p>
+            </li>
+          </ol>
+          <p class={p}>
+            Stage 1 gives the network good instincts in a few hours. Stage 2 is where it improves beyond the players it copied:
+            its own search, a full-strength Stockfish and the final result of every game all act as teachers. The sections below
+            go through each piece, with the real settings from the code.
+          </p>
+        </section>
+
+        <!-- ── 2. Board encoding ── -->
+        <section id="board" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>How the board becomes numbers</h2>
+          <p class={p}>
+            A neural network only understands numbers, so every position is turned into a stack of{" "}
+            <strong class="text-white">twenty 8×8 grids</strong>, called planes. Each plane answers one yes-or-no question
+            about every square.
+          </p>
+
+          <div class="reveal mt-8 flex flex-wrap items-start gap-6">
+            <figure>
+              <div class="grid w-56 grid-cols-8 overflow-hidden rounded-lg border border-white/10 sm:w-64">
+                {
+                  board.map((row, r) =>
+                    row.map((c, f) => (
+                      <div
+                        class:list={[
+                          "flex aspect-square items-center justify-center text-xl leading-none sm:text-2xl",
+                          (r + f) % 2 ? "bg-[#6b8aa6]" : "bg-[#c9d6e2]",
+                          c === c.toUpperCase() ? "text-white [-webkit-text-stroke:1px_#0f172a]" : "text-slate-900",
+                        ]}
+                      >
+                        {c !== "." ? glyph[c] : ""}
+                      </div>
+                    )),
+                  )
+                }
+              </div>
+              <figcaption class="mt-2 text-xs text-slate-500">The position (White to move)</figcaption>
+            </figure>
+            {
+              planes.map((pl) => (
+                <figure>
+                  <div class="grid w-28 grid-cols-8 gap-px overflow-hidden rounded-md border border-white/10 bg-white/5 sm:w-32">
+                    {pl.grid.flat().map((v) => (
+                      <div class:list={["aspect-square", v ? "bg-accent" : "bg-slate-900"]} />
+                    ))}
+                  </div>
+                  <figcaption class="mt-2 w-28 text-xs leading-snug text-slate-500 sm:w-32">
+                    <span class="block font-semibold text-slate-300">{pl.title}</span>{pl.caption}
+                  </figcaption>
+                </figure>
+              ))
+            }
+          </div>
+
+          <h3 class={h3}>Always seen from the player about to move</h3>
+          <p class={p}>
+            When it is Black's turn, the board is flipped upside down and the colours are swapped, so the network always sees
+            "my pieces moving up the board". A pawn structure that is good for White is then automatically understood when Black
+            has it too, and the network does not have to learn chess twice.
+          </p>
+
+          <h3 class={h3}>The 20 planes</h3>
+          <div class="mt-4 overflow-x-auto rounded-xl border border-white/10">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-950/80 text-xs uppercase tracking-widest text-slate-500">
+                <tr><th class="px-4 py-3 font-semibold">Planes</th><th class="px-4 py-3 font-semibold">What they mark</th></tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                {planeTable.map(([k, v]) => (
+                  <tr><td class="whitespace-nowrap px-4 py-3 font-mono text-accent">{k}</td><td class="px-4 py-3 text-slate-300">{v}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class={p}>
+            Storing twenty grids for each of 72 million positions would take far too much space. Instead each position is packed
+            into <strong class="text-white">14 numbers of 64 bits</strong> (one bit per square for each piece type, plus the
+            extras), 112 bytes in total. The planes are rebuilt from those bits on the GPU, right before they enter the network.
+          </p>
+
+          <h3 class={h3}>Moves as numbers</h3>
+          <p class={p}>
+            The network's move answer is a list of <strong class="text-white">1,880 numbers</strong>, one for every move that
+            could ever be legal. Castling is just the king moving two squares, so it is already a queen-style move.
+          </p>
+          <div class="mt-4 overflow-x-auto rounded-xl border border-white/10">
+            <table class="w-full text-left text-sm">
+              <tbody class="divide-y divide-white/5">
+                {moveTable.map(([k, d, n]) => (
+                  <tr>
+                    <td class="px-4 py-3 font-semibold text-white">{k}</td>
+                    <td class="px-4 py-3 text-slate-400">{d}</td>
+                    <td class="px-4 py-3 text-right font-mono text-slate-200">{n}</td>
+                  </tr>
+                ))}
+                <tr class="bg-slate-950/60"><td class="px-4 py-3 font-semibold text-white" colspan="2">Total</td><td class="px-4 py-3 text-right font-mono font-bold text-accent">1,880</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class={p}>
+            In a real position only 20 to 40 of these are legal. The rest are ignored, and the legal ones are rescaled to add up
+            to 100%.
+          </p>
+        </section>
+
+        <!-- ── 3. Network ── -->
+        <section id="network" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>The neural network</h2>
+          <p class={p}>
+            The network is a <strong class="text-white">residual convolutional network</strong>, the same family that powers
+            image recognition, with 7.2 million learned numbers (parameters).
+          </p>
+
+          <div class="reveal mt-8 flex flex-col items-center gap-2 font-mono text-sm">
+            <div class="w-full max-w-md rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3 text-center text-slate-300">20 input planes · 8×8</div>
+            <span class="text-accent" aria-hidden="true">↓</span>
+            <div class="w-full max-w-md rounded-xl border border-white/10 bg-slate-950/60 px-4 py-3 text-center text-slate-300">3×3 convolution → 128 channels</div>
+            <span class="text-accent" aria-hidden="true">↓</span>
+            <div class="w-full max-w-md rounded-xl border border-accent/40 bg-accent-soft px-4 py-4 text-center">
+              <p class="font-semibold text-white">10 residual blocks</p>
+              <p class="mt-1 text-xs text-slate-300">conv 3×3 → conv 3×3 → squeeze-excitation → + shortcut</p>
+              <div class="mx-auto mt-3 flex max-w-xs justify-center gap-1" aria-hidden="true">
+                {Array.from({ length: 10 }, () => <span class="h-6 flex-1 rounded bg-accent/70" />)}
+              </div>
+            </div>
+            <div class="flex w-full max-w-md justify-around text-accent" aria-hidden="true"><span>↙</span><span>↘</span></div>
+            <div class="grid w-full max-w-md grid-cols-2 gap-3">
+              <div class="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-3 text-center">
+                <p class="font-semibold text-white">Policy head</p>
+                <p class="mt-1 text-xs text-slate-400">1,880 move scores</p>
+              </div>
+              <div class="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-3 text-center">
+                <p class="font-semibold text-white">Value head</p>
+                <p class="mt-1 text-xs text-slate-400">loss · draw · win</p>
+              </div>
+            </div>
+          </div>
+
+          <ul class="mt-8 space-y-4 text-[17px] leading-relaxed text-slate-300">
+            <li class="flex gap-3">
+              <span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span>
+              <span><strong class="text-white">Convolutions</strong> look at each square together with its neighbours. Twenty of
+                them stacked let information travel across the whole board, so the network can connect a bishop on a2 with a king
+                on g8.</span>
+            </li>
+            <li class="flex gap-3">
+              <span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span>
+              <span><strong class="text-white">Residual shortcuts</strong> add each block's input back to its output. That lets a
+                deep network train without its signal fading away.</span>
+            </li>
+            <li class="flex gap-3">
+              <span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span>
+              <span><strong class="text-white">Squeeze-excitation</strong> gives every block a one-glance summary of the whole
+                board and lets it turn its features up or down based on that summary: "this is an endgame, pay attention to the
+                king".</span>
+            </li>
+            <li class="flex gap-3">
+              <span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span>
+              <span><strong class="text-white">Win, draw and loss are predicted separately.</strong> "50% win, 50% loss" and
+                "certain draw" are very different positions even though they average out the same. For the search they are
+                combined into one number: <span class="font-mono text-accent">value = P(win) − P(loss)</span>, from −1 (lost) to
+                +1 (won).</span>
+            </li>
+          </ul>
+        </section>
+
+        <!-- ── 4. Supervised ── -->
+        <section id="supervised" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Stage 1: learning from human games</h2>
+          <p class={p}>
+            A network that starts from random numbers plays random moves. Teaching it purely by playing itself, the way AlphaZero
+            did, took DeepMind thousands of specialised chips. The shortcut: first teach it to <em>imitate strong humans</em>.
+          </p>
+
+          <h3 class={h3}>The data</h3>
+          <p class={p}>
+            One month of Lichess games (January 2019: 33.9 million games, 10 GB compressed). The pipeline streams through all of
+            them and keeps a game only if:
+          </p>
+          <ul class="mt-4 space-y-2 text-[17px] text-slate-300">
+            <li class="flex gap-3"><span class="text-accent">✓</span>both players are rated 2000 or higher</li>
+            <li class="flex gap-3"><span class="text-accent">✓</span>it is not bullet (base time + 40 × increment is at least 3 minutes)</li>
+            <li class="flex gap-3"><span class="text-accent">✓</span>it ended normally or on time, not abandoned</li>
+            <li class="flex gap-3"><span class="text-accent">✓</span>it lasted at least 10 half-moves</li>
+          </ul>
+          <p class={p}>
+            That leaves <strong class="text-white">912,451 games and 72.1 million positions</strong>. Every position is saved
+            with the move that was played and how the game ended for the player to move (+1 win, 0 draw, −1 loss). The last
+            million positions are held back, never trained on, to check that the network learns chess rather than memorising
+            games.
+          </p>
+
+          <h3 class={h3}>What it is graded on</h3>
+          <p class={p}>Each position produces two errors, both measured with cross-entropy: how surprised the network was.</p>
+          <div class="mt-5 grid gap-4 sm:grid-cols-2">
+            <div class:list={[card, "p-5"]}>
+              <p class="font-semibold text-white">Move error</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                If the network gave the human's move probability <span class="font-mono">p</span>, the error is{" "}
+                <span class="font-mono text-accent">−log p</span>. Predicting it at 50% costs 0.69; at 5% it costs 3.0.
+              </p>
+            </div>
+            <div class:list={[card, "p-5"]}>
+              <p class="font-semibold text-white">Result error</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                If it said "55% win" and the player did win, the error is <span class="font-mono text-accent">−log 0.55 = 0.60</span>.
+              </p>
+            </div>
+          </div>
+          <div class="mt-5 rounded-xl border border-white/10 bg-slate-950 px-5 py-4 text-center font-mono text-accent">
+            total error = move error + 0.5 × result error
+          </div>
+          <p class={p}>
+            The result counts half because a human result is a noisy label: someone can be winning and still blunder thirty moves
+            later. Over millions of positions the network still learns which positions tend to win, without chasing each single
+            game.
+          </p>
+
+          <h3 class={h3}>Training</h3>
+          <p class={p}>
+            Two full passes over the data (140,544 steps of 1,024 positions) with the AdamW optimiser: the learning rate warms
+            up to 0.001, then slowly decays. The data is loaded straight onto the GPU a million positions at a time, so the GPU
+            never waits, and trains at about <strong class="text-white">9,000 positions per second</strong>.
+          </p>
+          <div class="mt-6 grid grid-cols-3 gap-3 text-center">
+            <div class:list={[card, "p-4"]}><p class="text-2xl font-bold text-white">55.0%</p><p class="mt-1 text-xs">guesses the exact human move on unseen games</p></div>
+            <div class:list={[card, "p-4"]}><p class="text-2xl font-bold text-white">1.35</p><p class="mt-1 text-xs">move error, down from 7.5 for random guessing</p></div>
+            <div class:list={[card, "p-4"]}><p class="text-2xl font-bold text-white">0.82</p><p class="mt-1 text-xs">result error, down from about 1.0</p></div>
+          </div>
+          <p class={p}>
+            55% may sound low, but strong players often have two or three good moves to choose from, so nobody can predict them
+            every time. The result is a network with the instincts of a 2000-rated player, before it thinks ahead at all.
+          </p>
+        </section>
+
+        <!-- ── 5. Search ── -->
+        <section id="search" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Thinking ahead: the search</h2>
+          <p class={p}>
+            Instincts are not enough: one look at a position cannot see a trap three moves deep. So before every move,
+            KF-bot runs <strong class="text-white">Monte Carlo tree search</strong> (MCTS): it builds a tree of possible
+            continuations, using the network to decide which lines to explore and to judge where each line ends up.
+          </p>
+
+          <h3 class={h3}>One simulation, in three steps</h3>
+          <ol class="mt-5 grid gap-4 sm:grid-cols-3">
+            <li class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs text-accent">1 · Select</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                From the current position, keep picking the most promising move (formula below) until reaching a position the
+                tree has not seen.
+              </p>
+            </li>
+            <li class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs text-accent">2 · Evaluate</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                If the game is over there, score it by the rules (checkmate, draw). Otherwise ask the network for its policy and
+                value.
+              </p>
+            </li>
+            <li class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs text-accent">3 · Back up</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                Carry the value back up the path. The sign flips at every level, because good for one player is bad for the other.
+              </p>
+            </li>
+          </ol>
+          <p class={p}>
+            A full search is <strong class="text-white">400 simulations</strong>. Each move in the tree keeps its visit count{" "}
+            <span class="font-mono">N</span> and its average result <span class="font-mono">Q</span>.
+          </p>
+
+          <h3 class={h3}>Which move to explore next: the PUCT formula</h3>
+          <div class="mt-5 rounded-xl border border-white/10 bg-slate-950 px-5 py-5 text-center font-mono text-[15px] leading-loose text-slate-200">
+            score = <span class="text-emerald-300">Q</span> + <span class="text-amber-300">c · P · √(total visits) / (1 + N)</span>
+            <span class="block text-xs text-slate-500">c = 1.75</span>
+          </div>
+          <div class="mt-4 grid gap-4 sm:grid-cols-2">
+            <p class="text-sm leading-relaxed"><span class="font-semibold text-emerald-300">Q, exploitation:</span> prefer moves that have turned out well so far.</p>
+            <p class="text-sm leading-relaxed"><span class="font-semibold text-amber-300">U, exploration:</span> prefer moves the network likes (high prior P) that have few visits. The bonus shrinks each time a move is visited.</p>
+          </div>
+          <p class={p}>
+            A move that has never been visited has no Q yet, so it gets an assumed value called first-play urgency: slightly
+            worse than the average result so far. This makes the search dig into promising moves rather than trying every unlikely
+            move once.
+          </p>
+
+          <!-- Interactive worked example -->
+          <h3 class={h3}>Step through a real example</h3>
+          <p class={p}>
+            White to move. The network gives the position a value of 0.10 and likes four moves: Nf3 40%, Qh5 30%, d4 20%,
+            everything else 10%. But <strong class="text-white">Qh5 is a trap</strong> that loses the queen. Watch the search
+            find out.
+          </p>
+
+          <div data-stepper class="reveal mt-6 rounded-2xl border border-white/10 bg-slate-950/70 p-5 sm:p-6">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex flex-wrap gap-1.5" role="tablist" aria-label="Simulation">
+                {
+                  [...steps.map((s) => s.title.replace("Simulation ", "Sim ")), "After 400"].map((label, i) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      data-step-tab={i}
+                      aria-selected={i === 0 ? "true" : "false"}
+                      class="rounded-full border border-white/15 px-3 py-1 text-xs font-semibold text-slate-300 transition hover:border-accent hover:text-accent aria-selected:border-accent aria-selected:bg-accent-soft aria-selected:text-accent"
+                    >
+                      {label}
+                    </button>
+                  ))
+                }
+              </div>
+              <div class="flex gap-2">
+                <button type="button" data-step-prev class="rounded-lg border border-white/15 px-3 py-1.5 text-sm font-semibold text-slate-300 transition hover:border-accent hover:text-accent disabled:opacity-30" aria-label="Previous step">←</button>
+                <button type="button" data-step-next class="rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-slate-950 transition hover:brightness-110 disabled:opacity-30" aria-label="Next step">Next →</button>
+              </div>
+            </div>
+
+            {
+              steps.map((s, i) => (
+                <div data-step={i} role="tabpanel" hidden={i !== 0} class="mt-5">
+                  <p class="text-sm leading-relaxed text-slate-400">{s.fpu}</p>
+                  <div class="mt-4 overflow-x-auto">
+                    <table class="w-full min-w-[520px] text-left text-sm">
+                      <thead class="text-xs uppercase tracking-widest text-slate-500">
+                        <tr>
+                          <th class="py-2 pr-3 font-semibold">Move</th>
+                          <th class="py-2 pr-3 text-right font-semibold">P</th>
+                          <th class="py-2 pr-3 text-right font-semibold">N</th>
+                          <th class="py-2 pr-3 text-right font-semibold text-emerald-300/80">Q</th>
+                          <th class="py-2 pr-3 text-right font-semibold text-amber-300/80">U</th>
+                          <th class="py-2 font-semibold">Score</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {s.rows.map((r) => (
+                          <tr class:list={["border-t border-white/5", r.pick && "bg-accent-soft"]}>
+                            <td class="py-2.5 pr-3 font-semibold text-white">
+                              {r.move}
+                              {r.move === "Qh5" && <span class="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase text-rose-300">trap</span>}
+                            </td>
+                            <td class="py-2.5 pr-3 text-right font-mono text-slate-400">{Math.round(r.p * 100)}%</td>
+                            <td class="py-2.5 pr-3 text-right font-mono text-slate-400">{r.n}</td>
+                            <td class="py-2.5 pr-3 text-right font-mono text-emerald-300">
+                              {num(r.q)}
+                              {r.unvisited && <sup class="ml-0.5 text-slate-500" title="assumed value (first-play urgency)">*</sup>}
+                            </td>
+                            <td class="py-2.5 pr-3 text-right font-mono text-amber-300">{num(r.u)}</td>
+                            <td class="py-2.5">
+                              <div class="flex items-center gap-2">
+                                <div class="relative h-2.5 w-28 rounded-full bg-white/5 sm:w-40">
+                                  <span class="absolute inset-y-0 left-[18%] w-px bg-white/20" />
+                                  <span
+                                    class:list={["absolute inset-y-0 rounded-full", r.pick ? "bg-accent" : r.s < 0 ? "bg-rose-400/70" : "bg-slate-500"]}
+                                    style={r.s >= 0
+                                      ? `left:18%;width:${(r.s / 1.1) * 100}%`
+                                      : `left:${18 + (r.s / 1.1) * 100}%;width:${(-r.s / 1.1) * 100}%`}
+                                  />
+                                </div>
+                                <span class:list={["font-mono", r.pick ? "font-bold text-accent" : "text-slate-300"]}>{num(r.s)}</span>
+                                {r.pick && <span class="text-xs font-semibold text-accent">← explore</span>}
+                              </div>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p class="mt-4 rounded-lg border-l-2 border-accent bg-slate-900 px-4 py-3 text-sm leading-relaxed text-slate-200">{s.outcome}</p>
+                  <p class="mt-2 text-xs text-slate-500">* assumed value for a move not yet visited</p>
+                </div>
+              ))
+            }
+
+            <div data-step={steps.length} role="tabpanel" hidden class="mt-5">
+              <p class="text-sm leading-relaxed text-slate-400">
+                After all 400 simulations, compare what the network believed at first with where the search actually spent its
+                time:
+              </p>
+              <div class="mt-5 space-y-4">
+                {
+                  finalVisits.map((v) => (
+                    <div class="grid grid-cols-[4rem_1fr] items-center gap-3 text-sm">
+                      <span class="font-semibold text-white">
+                        {v.move}
+                      </span>
+                      <div class="space-y-1">
+                        <div class="flex items-center gap-2">
+                          <div class="h-2.5 rounded-full bg-slate-500" style={`width:${v.prior * 0.8}%`} />
+                          <span class="font-mono text-xs text-slate-400">{v.prior}% network</span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          <div class="h-2.5 rounded-full bg-accent" style={`width:${Math.max(v.share * 0.8, 0.8)}%`} />
+                          <span class="font-mono text-xs text-accent">{v.share}% search ({v.visits} visits)</span>
+                        </div>
+                      </div>
+                    </div>
+                  ))
+                }
+              </div>
+              <p class="mt-5 rounded-lg border-l-2 border-accent bg-slate-900 px-4 py-3 text-sm leading-relaxed text-slate-200">
+                The network's favourite trap, Qh5, ended with 2% of the visits, and d4 turned out to be best. These{" "}
+                <strong class="text-white">visit shares are the search's verdict</strong>: better than the network's first
+                impression, because they are based on what actually happens a few moves later. The most-visited move is played.
+              </p>
+            </div>
+          </div>
+
+          <h3 class={h3}>Details that matter</h3>
+          <ul class="mt-4 space-y-3 text-[17px] leading-relaxed text-slate-300">
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">No random playouts.</strong> Classic MCTS played random games to the end to score a position. Here the network's value replaces that: far more accurate and far cheaper.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">Tree reuse.</strong> After a move is played, the part of the tree below it is kept, so the next search starts with a head start.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">Repetitions count as draws inside the search.</strong> If either side can force a repeat, the position is effectively a draw, so the search stops wasting time on loops.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">192 games at once.</strong> One search is sequential, but the GPU wants big batches. Each worker process advances 192 games side by side and sends all of their new positions to the GPU in one batch.</span></li>
+          </ul>
+        </section>
+
+        <!-- ── 6. Stage 2: Stockfish ── -->
+        <section id="stockfish" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Stage 2: learning by playing Stockfish</h2>
+          <p class={p}>
+            The classic AlphaZero method is self-play: the network plays itself. I started that way, then switched to playing{" "}
+            <strong class="text-white">Stockfish</strong>, the strongest open-source chess engine, which can be set to play at
+            a chosen rating. An opponent that is always slightly stronger exposes mistakes faster than a copy of yourself.
+          </p>
+
+          <h3 class={h3}>One training round</h3>
+          <ol class="mt-5 space-y-3">
+            {
+              [
+                ["Play", "1,024 games against Stockfish, half as White and half as Black, 4 worker processes in parallel. Stockfish is limited to the current rating level and thinks for 0.1 s per move; KF-bot searches before each of its moves."],
+                ["Record", "Each carefully searched position, with the move that should have been played there (from the search or from a teacher, see below). When the game ends, its result is added."],
+                ["Train", "A few hundred training steps on the recent rounds' positions. The updated network plays the next round."],
+                ["Adjust", "Scored over 60%? Stockfish's level goes up 100. Under 40%? It goes down 100. That keeps every round competitive: games that are all wins or all losses teach little."],
+              ].map(([k, v], i) => (
+                <li class:list={[card, "flex gap-4 p-5"]}>
+                  <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-mono text-sm font-bold text-accent">{i + 1}</span>
+                  <div><p class="font-semibold text-white">{k}</p><p class="mt-1 text-sm leading-relaxed">{v}</p></div>
+                </li>
+              ))
+            }
+          </ol>
+
+          <h3 class={h3}>Full and fast searches</h3>
+          <p class={p}>
+            Searching 400 simulations for every move is expensive. So for each of its moves KF-bot flips a weighted coin:{" "}
+            <strong class="text-white">25% of moves get a full 400-simulation search</strong> and are saved for training; the
+            other 75% get a quick 80-simulation search and are only played. This trick, from the Go engine KataGo, keeps games
+            moving while every saved example comes from a careful search.
+          </p>
+
+          <h3 class={h3}>Keeping it curious</h3>
+          <ul class="mt-4 space-y-3 text-[17px] leading-relaxed text-slate-300">
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">Exploration noise.</strong> Before a full search, 25% random noise is mixed into the network's move probabilities. Now and then it boosts an overlooked move enough for the search to discover that it is actually good.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">Varied openings.</strong> For the first 30 half-moves, KF-bot picks moves at random in proportion to their visits instead of always the top one, so it does not play the same game a thousand times.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">Resigning, carefully.</strong> When its best move scores below −0.9, it resigns, which skips long, hopeless endings. In 20% of games resigning is switched off, so a wrong belief that a position is lost can still be proven wrong.</span></li>
+          </ul>
+        </section>
+
+        <!-- ── 7. What it learns ── -->
+        <section id="learning" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>What exactly it learns from each game</h2>
+          <p class={p}>Every saved position becomes a training example with two targets, one for each head of the network.</p>
+
+          <div class="mt-6 grid gap-4 sm:grid-cols-2">
+            <div class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs uppercase tracking-widest text-accent">Policy target · KF-bot's moves</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                The <strong class="text-white">search's visit shares</strong>. In the example above: d4 60%, Nf3 35%, other 3%,
+                Qh5 2%. The network learns to have the search's answer as its first instinct.
+              </p>
+            </div>
+            <div class:list={[card, "p-5"]}>
+              <p class="font-mono text-xs uppercase tracking-widest text-accent">Policy target · Stockfish's moves</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                In positions where Stockfish is to move, a second, <strong class="text-white">full-strength Stockfish</strong>{" "}
+                (20,000 positions searched) names its best move, and the network learns that move. About 54,000 of these per
+                round.
+              </p>
+            </div>
+            <div class:list={[card, "p-5 sm:col-span-2"]}>
+              <p class="font-mono text-xs uppercase tracking-widest text-accent">Value target · every position</p>
+              <p class="mt-2 text-sm leading-relaxed">
+                <strong class="text-white">How the game actually ended</strong>, from the point of view of the player to move in
+                that position: win, draw or loss.
+              </p>
+            </div>
+          </div>
+
+          <h3 class={h3}>The loss, worked out</h3>
+          <p class={p}>
+            Policy error is now measured against a spread of moves instead of a single one. Using the example search, before the
+            network has learned anything from it:
+          </p>
+          <div class="mt-4 overflow-x-auto rounded-xl border border-white/10">
+            <table class="w-full text-right text-sm">
+              <thead class="bg-slate-950/80 text-xs uppercase tracking-widest text-slate-500">
+                <tr>
+                  <th class="px-4 py-3 text-left font-semibold">Move</th>
+                  <th class="px-4 py-3 font-semibold">Search share</th>
+                  <th class="px-4 py-3 font-semibold">Network prob.</th>
+                  <th class="px-4 py-3 font-semibold">share × −log(prob)</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5 font-mono">
+                {lossRows.map((r, i) => (
+                  <tr>
+                    <td class="px-4 py-2.5 text-left font-sans font-semibold text-white">{r.move}</td>
+                    <td class="px-4 py-2.5 text-slate-300">{r.share}</td>
+                    <td class="px-4 py-2.5 text-slate-300">{r.prob}</td>
+                    <td class:list={["px-4 py-2.5", i === 0 ? "font-bold text-accent" : "text-slate-300"]}>{r.term}</td>
+                  </tr>
+                ))}
+                <tr class="bg-slate-950/60"><td class="px-4 py-2.5 text-left font-sans font-semibold text-white" colspan="3">Policy error</td><td class="px-4 py-2.5 font-bold text-white">1.38</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class={p}>
+            The biggest term is d4, which the search liked far more than the network did, so training mostly pushes d4 up.
+            Probabilities must add up to 1, so raising d4 automatically lowers Qh5. If the network matched the search exactly,
+            the error would bottom out at 0.86, not 0, because the target itself is spread over several moves.
+          </p>
+          <div class="mt-5 rounded-xl border border-white/10 bg-slate-950 px-5 py-4 text-center font-mono text-accent">
+            total error = policy error + value error
+          </div>
+
+          <h3 class={h3}>What it trains on</h3>
+          <ul class="mt-4 space-y-3 text-[17px] leading-relaxed text-slate-300">
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">The last 8 rounds of games</strong> (the replay window). Older games were played by a weaker network and fall out of the window.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">Each new position is seen about 3 times</strong> over its life in the window. Enough to learn from it, not so much that the network memorises it.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">20% human positions in every batch</strong>, so the network does not forget the broad knowledge from stage 1 while it focuses on its recent games.</span></li>
+            <li class="flex gap-3"><span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">A small learning rate</strong> (0.0002, five times lower than stage 1): this is fine-tuning, not starting over.</span></li>
+          </ul>
+        </section>
+
+        <!-- ── 8. Why it works ── -->
+        <section id="teacher" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Why this works: the search as a teacher</h2>
+          <p class={p}>
+            The search uses nothing but the network's own judgement, yet it makes better decisions, because it applies that
+            judgement carefully along real move sequences, several moves deep. Training then pulls the network's instant answer
+            toward that careful answer.
+          </p>
+
+          <div class="reveal mx-auto mt-8 max-w-lg">
+            <div class="grid grid-cols-[1fr_5.5rem_1fr] items-center gap-3 text-center text-sm">
+              <div class="rounded-xl border border-accent/40 bg-accent-soft px-3 py-4 font-semibold text-white">Network</div>
+              <span class="text-accent">guides →</span>
+              <div class="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-4 font-semibold text-white">Search</div>
+            </div>
+            <div class="grid grid-cols-[1fr_5.5rem_1fr] items-center gap-3 text-center">
+              <span class="text-accent">↑</span><span></span><span class="text-accent">↓</span>
+            </div>
+            <div class="grid grid-cols-[1fr_5.5rem_1fr] items-center gap-3 text-center text-sm">
+              <div class="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-4 text-slate-300">learns to match</div>
+              <span class="text-accent">←</span>
+              <div class="rounded-xl border border-white/10 bg-slate-950/60 px-3 py-4 text-slate-300">better moves</div>
+            </div>
+          </div>
+
+          <p class={p}>Each turn of the loop makes the next one better:</p>
+          <ul class="mt-4 space-y-2 text-[17px] leading-relaxed text-slate-300">
+            <li class="flex gap-3"><span class="text-accent">→</span>a better policy wastes fewer simulations on bad moves;</li>
+            <li class="flex gap-3"><span class="text-accent">→</span>a better value judges the end of each line more accurately;</li>
+            <li class="flex gap-3"><span class="text-accent">→</span>so the next search is a better teacher.</li>
+          </ul>
+
+          <h3 class={h3}>Three teachers, each covering a weakness</h3>
+          <div class="mt-4 overflow-x-auto rounded-xl border border-white/10">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-950/80 text-xs uppercase tracking-widest text-slate-500">
+                <tr><th class="px-4 py-3 font-semibold">Teacher</th><th class="px-4 py-3 font-semibold">Teaches</th><th class="px-4 py-3 font-semibold">Its knowledge comes from</th></tr>
+              </thead>
+              <tbody class="divide-y divide-white/5">
+                <tr><td class="px-4 py-3 font-semibold text-white">The search</td><td class="px-4 py-3">which move to play</td><td class="px-4 py-3">the network itself, thinking longer</td></tr>
+                <tr><td class="px-4 py-3 font-semibold text-white">Stockfish</td><td class="px-4 py-3">which move to play</td><td class="px-4 py-3">an outside expert, far stronger</td></tr>
+                <tr><td class="px-4 py-3 font-semibold text-white">The game result</td><td class="px-4 py-3">who is really winning</td><td class="px-4 py-3">the rules of chess: checkmate is checkmate</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class={p}>
+            A network that learned only from its own search could become confidently wrong, since every judgement would trace back
+            to the same flawed evaluations. The game result is decided by the rules, which ties the whole system to reality, and
+            Stockfish's moves bring in knowledge the network could not have found on its own.
+          </p>
+
+          <h3 class={h3}>Why not simpler reinforcement learning?</h3>
+          <p class={p}>
+            Methods like PPO learn only from the final result: one number for about 80 moves, and only about moves that were
+            actually played. The search instead gives a detailed target at every saved position, covering moves the network never
+            intended to play. In a game like chess, where the rules allow perfect lookahead, that is far more efficient, which is
+            why AlphaZero, Leela Chess Zero and KataGo all use search.
+          </p>
+        </section>
+
+        <!-- ── 9. Results ── -->
+        <section id="results" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Results so far</h2>
+          <p class={p}>Training is still running. Each round is 1,024 games against Stockfish at the level shown:</p>
+          <div class="mt-5 overflow-x-auto rounded-xl border border-white/10">
+            <table class="w-full text-right text-sm">
+              <thead class="bg-slate-950/80 text-xs uppercase tracking-widest text-slate-500">
+                <tr>
+                  <th class="px-4 py-3 text-left font-semibold">Round</th>
+                  <th class="px-4 py-3 font-semibold">Stockfish</th>
+                  <th class="px-4 py-3 font-semibold">Win · draw · loss</th>
+                  <th class="px-4 py-3 font-semibold">Score</th>
+                  <th class="px-4 py-3 font-semibold">Performance</th>
+                  <th class="px-4 py-3 font-semibold">Next level</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/5 font-mono">
+                {rounds.map((r) => (
+                  <tr>
+                    <td class="px-4 py-3 text-left text-white">{r.round}</td>
+                    <td class="px-4 py-3 text-slate-300">{r.sf}</td>
+                    <td class="px-4 py-3 text-slate-300">{r.w} · {r.d} · {r.l}</td>
+                    <td class="px-4 py-3">
+                      <div class="flex items-center justify-end gap-2">
+                        <div class="h-2 w-16 overflow-hidden rounded-full bg-white/10"><div class="h-full rounded-full bg-accent" style={`width:${r.score}%`} /></div>
+                        <span class="text-white">{r.score}%</span>
+                      </div>
+                    </td>
+                    <td class="px-4 py-3 font-bold text-accent">≈{r.perf.toLocaleString("en-US")}</td>
+                    <td class="px-4 py-3 text-slate-400">{r.next}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class="mt-2 text-xs text-slate-500">As of {asOf}. Rounds 1–2 were self-play, before switching to Stockfish.</p>
+          <p class={p}>
+            KF-bot beat Stockfish's 2200 and 2300 levels by a wide margin and is now ahead of the 2400 level. In a separate
+            rating test with Stockfish given a full second per move, it scored 15 wins and 1 loss against the 1800 level.
+          </p>
+          <div class="mt-6 rounded-xl border border-amber-300/20 bg-amber-300/5 px-5 py-4 text-sm leading-relaxed text-slate-300">
+            <p class="font-semibold text-amber-200">How to read these numbers</p>
+            <p class="mt-1">
+              Stockfish's levels are calibrated against other engines, not against people, and at 0.1 s per move it plays below
+              its label. So these are useful for tracking progress, not a human rating. A fair human comparison would need games
+              on Lichess or a longer rating test.
+            </p>
+          </div>
+        </section>
+
+        <!-- ── 10. Engineering ── -->
+        <section id="engineering" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Making it fast on a laptop</h2>
+          <p class={p}>
+            Training on human games keeps the GPU busy about 95% of the time. Playing games is a different story: for each
+            simulation only the network runs on the GPU. Walking the tree, playing moves and checking the rules is Python on the
+            CPU, which can prepare about 1,750 positions per second per worker while the GPU could evaluate 15,000 to 22,000.
+          </p>
+          <div class="mt-6 grid gap-4 sm:grid-cols-2">
+            {
+              [
+                ["Many games at once", "192 games per worker, so each call to the GPU carries a large batch instead of one position."],
+                ["Several workers", "4 processes, each on its own CPU core. Limited by the laptop's memory: each needs about 1.5 GB."],
+                ["CUDA graphs", "Small batches were slow because launching ~100 separate GPU operations cost more than the maths. Recording the whole network call once and replaying it in one launch made them about 3× faster."],
+                ["Lower precision", "bfloat16 numbers and a channels-last memory layout: about 20% faster again."],
+                ["Compact positions", "112 bytes per position, expanded on the GPU, so 72 million positions fit in about 8 GB."],
+                ["Running sums in the tree", "Each node keeps its totals up to date, halving the work needed to pick the next move."],
+              ].map(([k, v]) => (
+                <div class:list={[card, "p-5"]}>
+                  <p class="font-semibold text-white">{k}</p>
+                  <p class="mt-2 text-sm leading-relaxed">{v}</p>
+                </div>
+              ))
+            }
+          </div>
+
+          <h3 class={h3}>Tech stack</h3>
+          <ul class="mt-4 flex flex-wrap gap-2">
+            {["Python", "PyTorch", "CUDA graphs", "python-chess", "NumPy", "Stockfish (UCI)", "Lichess open database", "Monte Carlo tree search"].map((t) => (
+              <li class="rounded-md border border-white/10 bg-slate-900/80 px-3 py-1.5 font-mono text-xs text-slate-200">{t}</li>
+            ))}
+          </ul>
+
+          <div class="mt-16 rounded-2xl border border-white/10 bg-slate-950/60 p-6 sm:p-8">
+            <p class="text-xl font-semibold text-white">Read the code</p>
+            <p class="mt-2 text-sm leading-relaxed text-slate-300">
+              Everything on this page, including the full technical write-up with every setting, is in the repository.
+            </p>
+            <a
+              href={repoUrl}
+              target="_blank"
+              rel="noopener"
+              class="mt-5 inline-flex items-center gap-2 rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:border-accent hover:text-accent"
+            >
+              github.com/Khoilam03/chess-model ↗
+            </a>
+          </div>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="border-t border-white/5 bg-slate-950">
+    <div class="mx-auto flex max-w-5xl flex-col items-center justify-between gap-4 px-6 py-8 text-sm sm:flex-row">
+      <p>© {new Date().getFullYear()} {site.name}</p>
+      <a href="/" class="transition hover:text-accent">Back to the portfolio</a>
+    </div>
+  </footer>
+
+  <script>
+    // Search example stepper
+    const stepper = document.querySelector<HTMLElement>("[data-stepper]");
+    if (stepper) {
+      const panels = Array.from(stepper.querySelectorAll<HTMLElement>("[data-step]"));
+      const tabs = Array.from(stepper.querySelectorAll<HTMLButtonElement>("[data-step-tab]"));
+      const prev = stepper.querySelector<HTMLButtonElement>("[data-step-prev]")!;
+      const next = stepper.querySelector<HTMLButtonElement>("[data-step-next]")!;
+      let at = 0;
+      const show = (i: number) => {
+        at = Math.max(0, Math.min(panels.length - 1, i));
+        panels.forEach((p, j) => (p.hidden = j !== at));
+        tabs.forEach((t, j) => t.setAttribute("aria-selected", String(j === at)));
+        prev.disabled = at === 0;
+        next.disabled = at === panels.length - 1;
+      };
+      tabs.forEach((t, j) => t.addEventListener("click", () => show(j)));
+      prev.addEventListener("click", () => show(at - 1));
+      next.addEventListener("click", () => show(at + 1));
+      show(0);
+    }
+
+    // Table of contents: highlight the section being read
+    const links = new Map(
+      Array.from(document.querySelectorAll<HTMLElement>("[data-toc]")).map((a) => [a.dataset.toc!, a]),
+    );
+    const spy = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          links.forEach((a) => a.removeAttribute("data-on"));
+          links.get(e.target.id)?.setAttribute("data-on", "");
+        }
+      },
+      { rootMargin: "-30% 0px -60% 0px" },
+    );
+    document.querySelectorAll("[data-section]").forEach((s) => spy.observe(s));
+  </script>
+</Layout>

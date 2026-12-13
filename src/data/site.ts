@@ -108,32 +108,62 @@ export const site = {
     },
   ],
 
+  // Each project shows as a large card on the home page: picture, a one-line "what it is",
+  // and a few highlights, so the card explains the project without a click.
   projects: [
     {
-      title: "Plant Operations AI Assistant",
-      context: "Calpine",
-      description:
-        "An LLM assistant built on GPT-OSS-20B and NVIDIA DGX that answers operational and technical questions using RAG over plant documentation and a router-based multi-agent design.",
-      tags: ["LLMs", "RAG", "Multi-Agent", "NVIDIA DGX"],
-      liveUrl: "",
-      sourceUrl: "",
-    },
-    {
-      title: "Chess Bot with ML + MCTS",
+      title: "KF-bot (Khoi's Friend Bot): a chess engine that taught itself",
       context: "Personal project",
+      image: "/projects/kfbot.webp",
+      imageAlt: "A game against KF-bot in the browser, with the share of its search spent on each candidate move",
       description:
-        "A chess engine combining a PyTorch neural network with Monte Carlo Tree Search, improved through self-play reinforcement learning across openings and complex endgames.",
+        "A neural network that looks at a board and guesses the best moves and who is winning, paired with a tree search that checks those guesses before committing. Built and trained from scratch on one laptop, and playable in your browser.",
+      highlights: [
+        "Learned from 72M positions of strong human games, then kept improving by playing thousands of games against Stockfish",
+        "Performs at about 2,450 against Stockfish's calibrated levels, scoring 56.6% against its 2400 level",
+        "Runs the whole training loop on one 8 GB laptop GPU: batched search and CUDA graphs made the network about 3× faster on small batches",
+      ],
       tags: ["Python", "PyTorch", "MCTS", "Reinforcement Learning"],
+      page: "/chess", // a page of its own
+      liveUrl: "/play",
+      liveLabel: "Play it",
+      sourceUrl: "https://github.com/Khoilam03/chess-model",
+    },
+    {
+      title: "Catching data drift with diffusion models",
+      context: "The Brite Group · extended after the internship",
+      image: "/projects/drift.webp",
+      imageAlt: "Drift score of each incoming batch of radio waveforms: flat while healthy, crossing the alarm line as the signal degrades",
+      description:
+        "Models in production break quietly when the incoming data changes. This trains a small diffusion model on healthy radio signals only, then flags any batch the model finds hard to reconstruct, with no labels and no retraining per check.",
+      highlights: [
+        "Catches a 6 dB signal drop from 16 waveforms; the best classical test needs 64",
+        "Spots a never-seen emitter type when just 2 of 16 waveforms come from it, 90% of the time; classical tests stay below 10%",
+        "A second version closes its blind spots: a change in signal mix goes from never caught to 100%, and a 5% I/Q imbalance from 23% to 99% (averaged over 3 training seeds)",
+        "0.84M parameters, 110× smaller than the original prototype, and it also beats tuned classical filters at cleaning noisy signals",
+      ],
+      tags: ["PyTorch", "Diffusion Models", "RF Signals", "MLOps"],
+      page: "/drift", // a page of its own
       liveUrl: "",
+      liveLabel: "",
       sourceUrl: "",
     },
     {
-      title: "Data-Drift Monitoring Framework",
-      context: "The Brite Group",
+      title: "Plant operations AI assistant",
+      context: "Calpine",
+      image: "/projects/assistant.svg",
+      imageAlt: "Diagram: a question goes to a router, which picks a specialist agent that retrieves plant documents for the language model to answer from",
       description:
-        "A framework using statistical and ML techniques to continuously track feature and label distribution shifts across 6 client machine-learning use cases.",
-      tags: ["Python", "Statistics", "MLOps"],
+        "Operators and engineers ask questions in plain English and get answers drawn from the plant's own procedures and engineering documentation, instead of digging through manuals.",
+      highlights: [
+        "GPT-OSS-20B running on NVIDIA DGX infrastructure",
+        "Retrieval-augmented generation over plant and engineering documentation",
+        "A router sends each question to a specialist agent suited to it",
+      ],
+      tags: ["LLMs", "RAG", "Multi-Agent", "NVIDIA DGX"],
+      page: "",
       liveUrl: "",
+      liveLabel: "",
       sourceUrl: "",
     },
   ],

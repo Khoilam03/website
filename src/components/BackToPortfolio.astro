@@ -1,0 +1,42 @@
+---
+// "Back to portfolio" for project pages: a clear button at the top, plus a floating copy
+// that slides in once the visitor scrolls past it, so the way back is always one tap away.
+const { floating = true, href = "/#projects" } = Astro.props as { floating?: boolean; href?: string };
+---
+
+<a
+  href={href}
+  data-back-top
+  class="inline-flex items-center gap-2 rounded-full border border-accent/50 bg-accent-soft px-4 py-2 text-sm font-semibold text-accent transition hover:border-accent hover:bg-accent hover:text-slate-950"
+>
+  <span aria-hidden="true">←</span> Back to portfolio
+</a>
+
+{
+  floating && (
+    <a
+      href={href}
+      data-back-float
+      aria-hidden="true"
+      tabindex="-1"
+      class="pointer-events-none fixed bottom-5 left-5 z-40 inline-flex translate-y-4 items-center gap-2 rounded-full bg-accent px-5 py-3 text-sm font-semibold text-slate-950 opacity-0 shadow-lg shadow-black/50 ring-1 ring-white/20 transition duration-300 hover:brightness-110 data-[show]:pointer-events-auto data-[show]:translate-y-0 data-[show]:opacity-100 sm:bottom-6 sm:left-6"
+    >
+      <span aria-hidden="true">←</span> Back to portfolio
+    </a>
+  )
+}
+
+<script>
+  const top = document.querySelector<HTMLElement>("[data-back-top]");
+  const float = document.querySelector<HTMLElement>("[data-back-float]");
+  if (top && float) {
+    // fixed positioning breaks inside a transformed ancestor, so live directly under <body>
+    document.body.append(float);
+    new IntersectionObserver(([e]) => {
+      const show = !e.isIntersecting && e.boundingClientRect.top < 0;
+      float.toggleAttribute("data-show", show);
+      float.setAttribute("aria-hidden", String(!show));
+      float.tabIndex = show ? 0 : -1;
+    }).observe(top);
+  }
+</script>

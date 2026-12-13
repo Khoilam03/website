@@ -1,0 +1,663 @@
+---
+// Diffusion-based drift detection on raw RF signals (The Brite Group project, extended).
+// Every number here comes from dashboardDataDriftBrite, branch diffusion-drift: results/*.csv, results/cost.json, RESULTS.md.
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import BackToPortfolio from "../components/BackToPortfolio.astro";
+import { site } from "../data/site";
+import DriftVisuals from "../components/DriftVisuals.astro";
+
+const stats = [
+  { value: "16", label: "waveforms to catch a 6 dB signal drop (best baseline: 64)" },
+  { value: "90%", label: "of unseen emitters caught from 2 in a batch of 16" },
+  { value: "0.84M", label: "parameters, 110× smaller than the prototype" },
+  { value: "3,600", label: "waveforms scored per second on a laptop GPU" },
+];
+
+const toc = [
+  { id: "problem", label: "The problem" },
+  { id: "idea", label: "The idea" },
+  { id: "product", label: "See it work" },
+  { id: "test", label: "How it was tested" },
+  { id: "results", label: "Results" },
+  { id: "limits", label: "Where it does not win" },
+  { id: "round2", label: "Round 2: closing the gaps" },
+  { id: "fix", label: "From prototype to working" },
+  { id: "dashboard", label: "The wider framework" },
+];
+
+// ── Detection power at a batch of 16 waveforms, 5% false alarms (results/detection.csv) ──
+const duels = [
+  {
+    title: "Signal gets 6 dB noisier (18 → 12 dB)",
+    rows: [
+      { m: "Diffusion (mine)", v: 0.98, me: true },
+      { m: "Random-forest classifier", v: 0.11 },
+      { m: "MMD on features", v: 0.1 },
+      { m: "KS test on features", v: 0.07 },
+    ],
+  },
+  {
+    title: "Small carrier-frequency offset (0.002 cycles/sample)",
+    rows: [
+      { m: "Diffusion (mine)", v: 1.0, me: true },
+      { m: "KS test on features", v: 0.2 },
+      { m: "MMD on raw I/Q", v: 0.13 },
+      { m: "Random-forest classifier", v: 0.11 },
+    ],
+  },
+];
+
+// ── Smallest batch reaching ≥ 90% detection at 5% false alarms (results/samples_needed_power90.csv) ──
+const needed = [
+  { s: "SNR drop 18 → 12 dB", d: "16", b: "64" },
+  { s: "SNR drop 18 → 14 dB", d: "32", b: "128" },
+  { s: "SNR drop 18 → 16 dB", d: "128", b: "> 256" },
+  { s: "Frequency offset 0.002", d: "8", b: "32" },
+  { s: "Frequency offset 0.001", d: "8", b: "128" },
+  { s: "Unseen emitter, 25% of batch", d: "8", b: "64" },
+];
+
+const losses = [
+  ["Change in the mix of known signals (fixed in round 2)", "If a stream becomes radar-only, a KS test on features notices with 32 waveforms; diffusion needs 128. If it becomes comms-only, the diffusion score never fires: it flags data that looks less typical, and this data is not."],
+  ["Slight I/Q imbalance (5%) (fixed in round 2)", "Features catch it with 16 waveforms, diffusion needs 128."],
+  ["One signal type at a time", "Given a reference for just that type, a KS test matches diffusion on most types. Much of the advantage is handling a mixed stream with one model."],
+  ["Compute per check", "Scoring 256 waveforms takes 118 ms on a busy laptop GPU (47 ms when it is idle; 26 ms with one timestep): 4× faster than the random forest, but slower than KS or MMD, which take about 30 ms."],
+];
+
+// ── Round 2 (branch diffusion-drift-v2: results/v2_headline.csv, v2_loco_loco.csv, v2_denoise_baselines.csv, v2_cost.json) ──
+// Power at a batch of 16, 5% false alarms. Round 2 = mean over 3 training seeds.
+const r2 = [
+  { s: "Stream becomes comms-only", a: 0.0, b: 1.0, k: 0.99, n: "never → 16" },
+  { s: "Stream becomes radar-only", a: 0.25, b: 1.0, k: 0.6, n: "128 → 16" },
+  { s: "5% I/Q imbalance", a: 0.23, b: 0.99, k: 0.96, n: "128 → 16" },
+  { s: "Signal 4 dB noisier (18 → 14 dB)", a: 0.7, b: 0.98, k: 0.09, n: "32 → 16" },
+  { s: "Signal 2 dB noisier (18 → 16 dB)", a: 0.28, b: 0.38, k: 0.07, n: "128 → 64", sd: "± 0.10" },
+  { s: "Frequency offset 0.002", a: 1.0, b: 1.0, k: 0.21, n: "8 → 8" },
+  { s: "No real drift (control)", a: 0.03, b: 0.05, k: 0.06, n: "should stay near 5%", control: true },
+];
+// Unseen emitter, batch of 16, averaged over the 9 held-out types
+const r2novel = [
+  { s: "10% of the batch (2 in 16)", a: 0.9, b: 0.47, k: 0.09 },
+  { s: "25% of the batch (4 in 16)", a: 0.93, b: 0.92, k: 0.24 },
+];
+// Median denoising gain in dB; every filter tuned per noise level on the calibration split
+const denoiseBase = [
+  { snr: "16 dB", lp: "0.0", w: "0.0", wc: "0.0", d: "+3.1" },
+  { snr: "12 dB", lp: "0.0", w: "+0.3", wc: "+0.3", d: "+6.9" },
+  { snr: "8 dB", lp: "+0.2", w: "+1.2", wc: "+1.7", d: "+9.8" },
+  { snr: "4 dB", lp: "+1.1", w: "+3.9", wc: "+4.8", d: "+12.1" },
+  { snr: "0 dB", lp: "+1.7", w: "+7.0", wc: "+8.4", d: "+15.5" },
+  { snr: "−4 dB", lp: "+2.1", w: "+10.0", wc: "+12.4", d: "+10.7", lose: true },
+];
+const pct = (v: number) => `${Math.round(v * 100)}%`;
+
+const W = 320, H = 120;
+const curve = (mu: number, sd: number) => {
+  const pts: string[] = [];
+  for (let i = 0; i <= 64; i++) {
+    const x = (i / 64) * 10 - 5;
+    const y = Math.exp(-((x - mu) ** 2) / (2 * sd * sd));
+    pts.push(`${((x + 5) / 10) * W},${H - 8 - y * (H - 20)}`);
+  }
+  return `M0,${H - 8} L${pts.join(" L")} L${W},${H - 8}`;
+};
+
+// a clean and a noisy waveform for the idea diagram
+const wave = (noise: number, seed: number) => {
+  let s = seed;
+  const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647) * 2 - 1;
+  const pts: string[] = [];
+  for (let i = 0; i <= 80; i++) {
+    const y = Math.sin(i / 4.2) * 0.8 + noise * rnd();
+    pts.push(`${(i / 80) * 200},${30 - y * 22}`);
+  }
+  return `M${pts.join(" L")}`;
+};
+const clean = wave(0, 7);
+const noisy = wave(0.45, 7);
+
+const h2 = "scroll-mt-28 text-3xl font-bold tracking-tight text-white";
+const h3 = "mt-10 text-xl font-semibold text-white";
+const p = "mt-4 text-[17px] leading-relaxed text-slate-300";
+const card = "rounded-2xl border border-white/10 bg-slate-950/60";
+---
+
+<Layout
+  title={`Catching data drift with diffusion models · ${site.name}`}
+  description="A small diffusion model that learns what healthy radio signals look like and flags drift from far fewer waveforms than classical tests: built at The Brite Group and extended."
+>
+  <Header />
+
+  <main>
+    <!-- ── Hero ── -->
+    <section class="relative overflow-hidden border-b border-white/5 bg-slate-950">
+      <svg aria-hidden="true" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" class="pointer-events-none absolute right-0 bottom-0 hidden h-2/3 w-1/2 opacity-20 lg:block">
+        <path d={curve(-1.6, 0.9)} fill="rgb(34 211 238 / 0.25)" stroke="rgb(34 211 238)" stroke-width="1" />
+        <path d={curve(1.4, 1.1)} fill="rgb(251 146 60 / 0.2)" stroke="rgb(251 146 60)" stroke-width="1" />
+      </svg>
+      <div class="relative mx-auto max-w-6xl px-6 pt-14 pb-16">
+        <BackToPortfolio />
+        <p class="mt-10 font-mono text-xs uppercase tracking-widest text-accent">The Brite Group · PyTorch · Diffusion models · RF</p>
+        <h1 class="mt-3 max-w-3xl text-5xl font-bold tracking-tight text-white sm:text-6xl">Catching data drift with diffusion models</h1>
+        <p class="mt-5 max-w-2xl text-xl leading-relaxed text-slate-200">
+          A small diffusion model learns what healthy radio signals look like. When the signals coming in start to change, it
+          notices from a handful of waveforms, where classical tests need four to sixteen times as many.
+        </p>
+        <div class="mt-8 flex flex-wrap gap-4">
+          <a
+            href="#idea"
+            class="inline-flex items-center gap-2 rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:border-accent hover:text-accent"
+          >
+            How it works ↓
+          </a>
+          <a
+            href="#results"
+            class="inline-flex items-center gap-2 rounded-lg border border-white/15 px-5 py-3 text-sm font-semibold text-white transition hover:border-accent hover:text-accent"
+          >
+            Results ↓
+          </a>
+        </div>
+        <dl data-stagger class="mt-14 grid grid-cols-2 gap-4 lg:grid-cols-4">
+          {
+            stats.map((s) => (
+              <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
+                <dt class="sr-only">{s.label}</dt>
+                <dd class="text-3xl font-bold text-white">{s.value}</dd>
+                <dd class="mt-1 text-sm text-slate-400">{s.label}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <div class="mx-auto grid max-w-6xl gap-12 px-6 py-20 lg:grid-cols-[210px_minmax(0,1fr)]">
+      <!-- ── Table of contents ── -->
+      <nav aria-label="On this page" class="hidden lg:block">
+        <div class="sticky top-28">
+          <p class="text-xs font-bold uppercase tracking-widest text-slate-500">On this page</p>
+          <ol class="mt-4 space-y-1 border-l border-white/10 text-sm">
+            {
+              toc.map((t) => (
+                <li>
+                  <a
+                    href={`#${t.id}`}
+                    data-toc={t.id}
+                    class="-ml-px block border-l border-transparent py-1 pl-4 text-slate-400 transition hover:text-white data-[on]:border-accent data-[on]:text-accent"
+                  >
+                    {t.label}
+                  </a>
+                </li>
+              ))
+            }
+          </ol>
+        </div>
+      </nav>
+
+      <article class="min-w-0 max-w-3xl">
+        <!-- ── 1. Problem ── -->
+        <section id="problem" data-section>
+          <h2 class:list={[h2, "reveal"]}>The problem</h2>
+          <p class={p}>
+            A model trained on yesterday's radio signals meets a different world tomorrow: a new emitter in the area, a weaker
+            link, a receiver drifting off frequency. Nothing crashes. The model keeps answering, just worse. This is
+            <strong class="text-white"> data drift</strong>, and the true answers that would reveal it usually arrive late or
+            never, so drift has to be spotted from the incoming signals themselves.
+          </p>
+          <p class={p}>
+            The usual tools summarise each waveform into hand-picked numbers (power, phase spread, skew) and compare those
+            summaries. That loses detail, and it needs a lot of data before a difference becomes statistically clear. The
+            question I worked on: <strong class="text-white">can a model of the raw waveform see drift sooner?</strong>
+          </p>
+        </section>
+
+        <!-- ── 2. Idea ── -->
+        <section id="idea" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>The idea</h2>
+          <p class={p}>
+            A diffusion model is trained by adding noise to real examples and learning to take it back out. Done well, it
+            becomes an expert in one specific thing: what normal signals look like. Train it only on healthy signals, and how
+            well it can clean up a new waveform says how familiar that waveform is.
+          </p>
+
+          <div class={`${card} reveal mt-8 p-6`}>
+            <div class="grid items-center gap-4 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
+              <figure class="text-center">
+                <svg viewBox="0 0 200 60" class="w-full"><path d={clean} fill="none" stroke="rgb(34 211 238)" stroke-width="2" /></svg>
+                <figcaption class="mt-2 text-xs text-slate-400">incoming waveform</figcaption>
+              </figure>
+              <span class="hidden text-slate-500 sm:block">→</span>
+              <figure class="text-center">
+                <svg viewBox="0 0 200 60" class="w-full"><path d={noisy} fill="none" stroke="rgb(148 163 184)" stroke-width="1.5" /></svg>
+                <figcaption class="mt-2 text-xs text-slate-400">add known noise</figcaption>
+              </figure>
+              <span class="hidden text-slate-500 sm:block">→</span>
+              <figure class="text-center">
+                <svg viewBox="0 0 200 60" class="w-full"><path d={clean} fill="none" stroke="rgb(34 211 238)" stroke-width="2" stroke-dasharray="4 3" /></svg>
+                <figcaption class="mt-2 text-xs text-slate-400">model removes it: how well?</figcaption>
+              </figure>
+            </div>
+            <p class="mt-5 border-t border-white/10 pt-4 text-sm leading-relaxed text-slate-400">
+              Familiar signal → small error. Unfamiliar signal → large error. Average the error over a batch, compare it with
+              what healthy batches score, and raise an alarm when it is unusually high.
+            </p>
+          </div>
+
+          <ul data-stagger class="mt-8 space-y-3">
+            {
+              [
+                ["Model", "a 1-D U-Net with 0.84M parameters, trained only on healthy (18 dB) signals of every type."],
+                ["Score", "denoising error at 5 fixed noise levels, standardised against a held-out calibration set."],
+                ["Alarm", "set so that healthy batches raise a false alarm only 5% of the time."],
+                ["Training", "15,000 steps, 37 minutes on a laptop RTX 4070."],
+              ].map(([k, v]) => (
+                <li class="grid gap-1 sm:grid-cols-[110px_1fr] sm:gap-4">
+                  <span class="font-mono text-xs uppercase tracking-widest text-accent sm:pt-1">{k}</span>
+                  <span class="text-[17px] leading-relaxed text-slate-300">{v}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </section>
+
+        <!-- ── 3. Product ── -->
+        <section id="product" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>See it work</h2>
+          <p class={p}>
+            Everything below is the trained model's real output on held-out data it never saw during training.
+          </p>
+
+          <h3 class={h3}>What drift does to a signal</h3>
+          <p class={p}>
+            One real radar waveform, then the same waveform after each kind of change. The badge is the model's drift score for
+            that one waveform.
+          </p>
+          <div class="reveal mt-6"><DriftVisuals part="examples" /></div>
+
+          <h3 class={h3}>Watching a live stream</h3>
+          <p class={p}>
+            In use, waveforms arrive in small batches and each batch gets one drift score. Here the link slowly degrades,
+            recovers, and then the receiver drifts off frequency.
+          </p>
+          <div class="reveal mt-6"><DriftVisuals part="monitor" /></div>
+
+          <h3 class={h3}>Why the alarm fires</h3>
+          <p class={p}>
+            Healthy waveforms score near zero. Drifted ones are harder for the model to denoise and spread to the right. The
+            batch score averages these, so even a few unusual waveforms move it.
+          </p>
+          <div class="reveal mt-6"><DriftVisuals part="dists" /></div>
+          <div class="reveal mt-6"><DriftVisuals part="snr" /></div>
+
+          <h3 class={h3}>The same model cleans signals</h3>
+          <p class={p}>
+            Because it was trained to remove noise, the detector doubles as a denoiser. One pass raises the median signal
+            quality by <strong class="text-white">6.9 dB</strong> on 12 dB signals and <strong class="text-white">15.5 dB</strong>{" "}
+            on 0 dB signals. Pick a signal type and a noise level. It is not perfect: at the lowest levels it loses some
+            radar types (the air-ground MTI radar is the clearest case), and those are shown too.
+          </p>
+          <div class="reveal mt-6"><DriftVisuals part="denoise" /></div>
+        </section>
+
+        <!-- ── 4. Test ── -->
+        <section id="test" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>How it was tested</h2>
+          <p class={p}>
+            On a public dataset of <strong class="text-white">125,361 radio waveforms</strong>: 9 kinds of emitter (AM radio,
+            satellite links, FMCW and pulsed radars) at 20 noise levels. Every waveform is scaled to the same power first, as a
+            receiver's gain control would, so no method can cheat by just measuring loudness.
+          </p>
+          <div class="reveal mt-6"><DriftVisuals part="signals" /></div>
+          <div data-stagger class="mt-8 grid gap-3 sm:grid-cols-2">
+            {
+              [
+                ["Signals get noisier", "the link degrades from 18 dB to 16, 14, 12 dB and below"],
+                ["Frequency offset", "the receiver drifts slightly off the carrier"],
+                ["Unseen emitter", "a signal type the model never saw makes up part of the stream"],
+                ["Mix change, I/Q imbalance", "subtler hardware and traffic shifts"],
+              ].map(([t, d]) => (
+                <div class={`${card} p-4`}>
+                  <p class="font-semibold text-white">{t}</p>
+                  <p class="mt-1 text-sm text-slate-400">{d}</p>
+                </div>
+              ))
+            }
+          </div>
+          <p class={p}>
+            Each method saw the same 500 healthy and 500 drifted batches per scenario, at batch sizes from 8 to 256 waveforms.
+            The baselines were the framework's original random-forest classifier, a KS test on 19 RF features, and an MMD test
+            on features and on raw I/Q. A negative control (a phase rotation, which is not real drift) kept every method honest:
+            all stayed at the 5% false-alarm floor.
+          </p>
+        </section>
+
+        <!-- ── 4. Results ── -->
+        <section id="results" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Results</h2>
+          <p class={p}>
+            The question that matters in practice: <strong class="text-white">with only 16 waveforms in hand, how often is the
+            drift caught?</strong>
+          </p>
+
+          <div class="mt-8 space-y-5">
+            {
+              duels.map((d) => (
+                <div class={`${card} reveal p-6`}>
+                  <p class="font-semibold text-white">{d.title}</p>
+                  <ul class="mt-4 space-y-2.5">
+                    {d.rows.map((r) => (
+                      <li class="grid grid-cols-[150px_1fr_44px] items-center gap-3 text-sm sm:grid-cols-[190px_1fr_44px]">
+                        <span class:list={[r.me ? "font-semibold text-white" : "text-slate-400"]}>{r.m}</span>
+                        <span class="h-2.5 rounded-full bg-white/5">
+                          <span
+                            class:list={["block h-full rounded-full", r.me ? "bg-accent" : "bg-slate-500"]}
+                            style={`width:${Math.max(r.v * 100, 2)}%`}
+                          />
+                        </span>
+                        <span class:list={["text-right font-mono", r.me ? "text-accent" : "text-slate-400"]}>{Math.round(r.v * 100)}%</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))
+            }
+          </div>
+          <p class="mt-3 text-xs text-slate-500">Share of drifted batches caught, with false alarms held at 5%. Batch of 16 waveforms.</p>
+
+          <div class="reveal mt-10 rounded-2xl border border-accent/30 bg-accent-soft p-6 sm:p-7">
+            <p class="font-mono text-xs uppercase tracking-widest text-accent">Headline</p>
+            <p class="mt-2 text-xl font-semibold text-white">An emitter it has never seen, from 2 waveforms in 16</p>
+            <p class="mt-2 text-[15px] leading-relaxed text-slate-300">
+              Each of the 9 signal types was held out in turn and a model trained on the other 8. When the unseen type made up
+              10% of a 16-waveform batch, diffusion caught it <strong class="text-white">90% of the time</strong> (above 97% for
+              8 of the 9 types). Every baseline stayed at 9% or below and needed around 256 waveforms to reach the same level.
+            </p>
+          </div>
+
+          <h3 class={h3}>Waveforms needed for 90% detection</h3>
+          <div class={`${card} reveal mt-5 overflow-hidden`}>
+            <table class="w-full text-left text-sm">
+              <thead class="border-b border-white/10 text-xs uppercase tracking-widest text-slate-500">
+                <tr><th class="px-5 py-3 font-semibold">Drift</th><th class="px-5 py-3 text-right font-semibold">Diffusion</th><th class="px-5 py-3 text-right font-semibold">Best baseline</th></tr>
+              </thead>
+              <tbody>
+                {needed.map((r) => (
+                  <tr class="border-b border-white/5 last:border-0">
+                    <td class="px-5 py-3 text-slate-300">{r.s}</td>
+                    <td class="px-5 py-3 text-right font-mono font-semibold text-accent">{r.d}</td>
+                    <td class="px-5 py-3 text-right font-mono text-slate-400">{r.b}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <h3 class={h3}>Across every batch size</h3>
+          <div class="reveal mt-5"><DriftVisuals part="detection" /></div>
+
+          <h3 class={h3}>Full results</h3>
+          <p class={p}>
+            Every number behind this page, including the cases where diffusion loses.
+          </p>
+          <div class="reveal mt-5"><DriftVisuals part="tables" /></div>
+        </section>
+
+        <!-- ── 5. Limits ── -->
+        <section id="limits" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Where it does not win</h2>
+          <p class={p}>
+            Diffusion is not better at everything, and the evaluation was built to show where.
+          </p>
+          <div class="mt-6 space-y-3">
+            {
+              losses.map(([t, d]) => (
+                <div class={`${card} reveal p-5`}>
+                  <p class="font-semibold text-white">{t}</p>
+                  <p class="mt-1 text-sm leading-relaxed text-slate-400">{d}</p>
+                </div>
+              ))
+            }
+          </div>
+          <p class={p}>
+            So the efficiency is in <strong class="text-white">data</strong>, not compute: it needs far fewer waveforms to reach a
+            confident answer, which is what matters when drift has to be caught early. The two approaches also complement each
+            other; a feature test running alongside covers the cases diffusion misses. One caution: the dataset repeats itself a
+            lot (most test signals have a near-copy in training), which flatters any learned model. Round 2, below, trains three
+            seeds and goes after these gaps.
+          </p>
+        </section>
+
+        <!-- ── 5b. Round 2 ── -->
+        <section id="round2" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>Round 2: closing the gaps</h2>
+          <p class={p}>
+            The first detector only asked one question: <em>does this batch look less typical than healthy data?</em> That
+            misses drift toward a narrower slice of normal traffic, and it is blind to changes the model reconstructs just as
+            well. Round 2 asks several questions of the same model at once:
+          </p>
+          <ul class="mt-4 space-y-2 text-[15px] leading-relaxed text-slate-300">
+            <li class="flex gap-3"><span class="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">The old score</strong>: how hard the batch is to reconstruct.</span></li>
+            <li class="flex gap-3"><span class="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">The shape of the errors</strong> across noise levels, and the model's own internal features, compared with healthy data in <em>both</em> directions (an MMD test).</span></li>
+            <li class="flex gap-3"><span class="mt-[0.6em] h-1.5 w-1.5 shrink-0 rounded-full bg-accent"></span><span><strong class="text-white">A cheap feature test</strong> on 19 classic signal statistics.</span></li>
+          </ul>
+          <p class={p}>
+            The batch is flagged if any of them is surprising enough, with the bar raised so false alarms still stay at 5%.
+            Which questions to include was picked on calibration data with made-up drifts, never on the test results shown here.
+            Three models were trained from different seeds, and the numbers are their average.
+          </p>
+
+          <div class={`${card} reveal mt-8 overflow-x-auto`}>
+            <table class="w-full min-w-[560px] text-left text-sm">
+              <thead class="border-b border-white/10 text-xs uppercase tracking-widest text-slate-500">
+                <tr>
+                  <th class="px-5 py-3 font-semibold">Drift (batch of 16)</th>
+                  <th class="px-3 py-3 text-right font-semibold">Round 1</th>
+                  <th class="px-3 py-3 text-right font-semibold text-accent">Round 2</th>
+                  <th class="px-3 py-3 text-right font-semibold">Feature test</th>
+                  <th class="px-5 py-3 text-right font-semibold">Waveforms for 90%</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r2.map((r) => (
+                  <tr class:list={["border-b border-white/5 last:border-0", r.control && "text-slate-500"]}>
+                    <td class="px-5 py-3 text-slate-300">{r.s}</td>
+                    <td class="px-3 py-3 text-right font-mono text-slate-400">{pct(r.a)}</td>
+                    <td class:list={["px-3 py-3 text-right font-mono font-semibold", r.control ? "text-slate-300" : "text-accent"]}>
+                      {pct(r.b)}{r.sd && <span class="ml-1 text-xs font-normal text-slate-500">{r.sd}</span>}
+                    </td>
+                    <td class="px-3 py-3 text-right font-mono text-slate-400">{pct(r.k)}</td>
+                    <td class="px-5 py-3 text-right font-mono text-xs text-slate-400">{r.n}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class="mt-3 text-xs text-slate-500">
+            Share of drifted batches caught at 5% false alarms. Round 2 varies by at most ±0.10 between seeds (the 2 dB row);
+            round 1 by ±0.01.
+          </p>
+          <p class={p}>
+            The two blind spots are closed: a stream that drifts to comms-only signals goes from never caught to always caught,
+            and a 5% I/Q imbalance from 23% to 99%. It also catches a 4 dB drop with half the waveforms. Frequency offsets are
+            still caught from 8 waveforms, and the control still stays near 5%.
+          </p>
+
+          <h3 class={h3}>The trade-off: unseen emitters</h3>
+          <p class={p}>
+            Asking more questions has a cost. With a fixed false-alarm budget, each extra test raises the bar for the others,
+            and the old score is the one that catches a rare unseen emitter.
+          </p>
+          <div class="mt-6 space-y-5">
+            {r2novel.map((r) => (
+              <div class={`${card} reveal p-6`}>
+                <p class="font-semibold text-white">Unseen emitter at {r.s}</p>
+                <ul class="mt-4 space-y-2.5">
+                  {[["Round 1 score", r.a, true], ["Round 2 combined", r.b, false], ["Feature test", r.k, false]].map(([m, v, me]) => (
+                    <li class="grid grid-cols-[150px_1fr_44px] items-center gap-3 text-sm sm:grid-cols-[190px_1fr_44px]">
+                      <span class:list={[me ? "font-semibold text-white" : "text-slate-400"]}>{m}</span>
+                      <span class="h-2.5 rounded-full bg-white/5">
+                        <span class:list={["block h-full rounded-full", me ? "bg-accent" : "bg-slate-500"]} style={`width:${Math.max(Number(v) * 100, 2)}%`} />
+                      </span>
+                      <span class:list={["text-right font-mono", me ? "text-accent" : "text-slate-400"]}>{pct(Number(v))}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+          <div class="reveal mt-8 rounded-2xl border border-accent/30 bg-accent-soft p-6 sm:p-7">
+            <p class="font-mono text-xs uppercase tracking-widest text-accent">So in practice</p>
+            <p class="mt-2 text-xl font-semibold text-white">Run two alarms from the same model</p>
+            <p class="mt-2 text-[15px] leading-relaxed text-slate-300">
+              The round-1 score watches for new emitters and the round-2 test watches for everything else. Both come from the
+              same 0.84M-parameter model, and the round-1 score reuses passes the round-2 test already makes, so the second
+              alarm is nearly free. Each alarm needs its own share of the false-alarm budget. The ASK emitter is still mostly
+              missed by both; training its model 2.5× longer helped only at large batches.
+            </p>
+          </div>
+          <p class="mt-4 text-sm leading-relaxed text-slate-500">
+            How it got here, honestly: the first round-2 selection quietly traded unseen-emitter detection away (90% → 7%).
+            I added a made-up "new emitter" scenario to the calibration data and chose the combination that does best in its
+            worst case, which brought it back to 47%. The data and rule are calibration-only, but adding that scenario was
+            prompted by the test result.
+          </p>
+
+          <h3 class={h3}>Denoising against classical filters</h3>
+          <p class={p}>
+            Round 1 showed the model cleaning signals but had nothing to compare against. Here are tuned classical filters,
+            each given its best setting per noise level on calibration data, including a Wiener filter that is told the true
+            signal type in advance (an unfair advantage).
+          </p>
+          <div class={`${card} reveal mt-6 overflow-x-auto`}>
+            <table class="w-full min-w-[520px] text-left text-sm">
+              <thead class="border-b border-white/10 text-xs uppercase tracking-widest text-slate-500">
+                <tr>
+                  <th class="px-5 py-3 font-semibold">Noise level</th>
+                  <th class="px-3 py-3 text-right font-semibold">Low-pass</th>
+                  <th class="px-3 py-3 text-right font-semibold">Wiener</th>
+                  <th class="px-3 py-3 text-right font-semibold">Wiener, told the type</th>
+                  <th class="px-5 py-3 text-right font-semibold text-accent">Diffusion</th>
+                </tr>
+              </thead>
+              <tbody>
+                {denoiseBase.map((r) => (
+                  <tr class="border-b border-white/5 last:border-0">
+                    <td class="px-5 py-3 text-slate-300">{r.snr}</td>
+                    <td class="px-3 py-3 text-right font-mono text-slate-400">{r.lp}</td>
+                    <td class="px-3 py-3 text-right font-mono text-slate-400">{r.w}</td>
+                    <td class:list={["px-3 py-3 text-right font-mono", r.lose ? "font-semibold text-white" : "text-slate-400"]}>{r.wc}</td>
+                    <td class:list={["px-5 py-3 text-right font-mono font-semibold", r.lose ? "text-orange-400" : "text-accent"]}>{r.d}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p class="mt-3 text-xs text-slate-500">
+            Median improvement in signal quality (SI-SNR, dB) on held-out waveforms. At −4 dB the filter that knows the signal
+            type wins.
+          </p>
+
+          <h3 class={h3}>Cost</h3>
+          <p class={p}>
+            The combined test needs 14 passes through the model instead of 5: 122 ms per batch of 256 against 47 ms for round 1,
+            measured on the same laptop GPU. Scoring at a single noise level runs at about 40,000 waveforms per second and alone
+            reaches 98% on the 4 dB drop, but its frequency-offset detection swings from seed to seed (75% ± 42%), so it is not
+            used alone. Half precision added only 4%.
+          </p>
+        </section>
+
+        <!-- ── 6. Fix ── -->
+        <section id="fix" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>From prototype to working</h2>
+          <p class={p}>
+            The first version, built during the internship, scored noisy signals as <em>more</em> familiar than clean ones. The
+            idea was right; the setup was not. Rebuilding it as a tested pipeline showed what actually mattered:
+          </p>
+          <ul data-stagger class="mt-6 space-y-3">
+            {
+              [
+                ["Normalise every waveform.", "Raw power alone tracked the noise level, which confused the model."],
+                ["Use a real noise schedule.", "The original schedule never came close to pure noise, so the model learned only a sliver of the task."],
+                ["Train on every signal type, small and fast.", "92M parameters on one type became 0.84M on all nine, trained in 37 minutes on a laptop GPU."],
+                ["Measure everything against baselines.", "6 scenarios × 6 batch sizes × 6 detectors, a negative control and leave-one-type-out models, all reproducible from scripts."],
+              ].map(([t, d]) => (
+                <li class="flex gap-3">
+                  <span class="mt-2.5 h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
+                  <span class="text-[17px] leading-relaxed text-slate-300"><strong class="text-white">{t}</strong> {d}</span>
+                </li>
+              ))
+            }
+          </ul>
+          <p class={p}>
+            The original scoring rule turned out to be fine once the data and training were fixed: on the new model it performs
+            about as well as the new score.
+          </p>
+        </section>
+
+        <!-- ── 7. Dashboard ── -->
+        <section id="dashboard" data-section class="mt-24">
+          <h2 class:list={[h2, "reveal"]}>The wider framework</h2>
+          <p class={p}>
+            The diffusion detector grew out of a drift-monitoring dashboard I built at The Brite Group (Python, Dash, Plotly)
+            and used across six client use cases. Pick a dataset, choose a check, and get an interactive report plus a
+            plain-language summary.
+          </p>
+          <ul data-stagger class="mt-6 grid gap-3 sm:grid-cols-3">
+            {
+              [
+                ["Integrity", "missing values, duplicates, outliers, redundant columns"],
+                ["Drift", "per-column, all columns together, and over time"],
+                ["Classifier", "can a model tell old data from new, and from which columns?"],
+              ].map(([t, d]) => (
+                <li class={`${card} p-4`}>
+                  <p class="font-semibold text-white">{t}</p>
+                  <p class="mt-1 text-sm text-slate-400">{d}</p>
+                </li>
+              ))
+            }
+          </ul>
+          <p class={p}>
+            Testing it head to head also showed a weakness in the dashboard's own rule: flagging drift when the classifier's AUC
+            passes 0.7 raises a false alarm on <strong class="text-white">16% of perfectly healthy batches</strong> of 16. The
+            new evaluation sets alarm levels from healthy data instead.
+          </p>
+
+          <div class="mt-16 rounded-2xl border border-white/10 bg-slate-950/60 p-6 sm:p-8">
+            <p class="text-xl font-semibold text-white">Built with</p>
+            <ul class="mt-4 flex flex-wrap gap-2">
+              {["Python", "PyTorch", "Diffusion models", "scikit-learn", "SciPy", "Dash", "Plotly", "Deepchecks"].map((t) => (
+                <li class="rounded-md bg-white/5 px-2.5 py-1 font-mono text-xs text-slate-300">{t}</li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="border-t border-white/5 bg-slate-950">
+    <div class="mx-auto flex max-w-5xl flex-col items-center justify-between gap-4 px-6 py-8 text-sm sm:flex-row">
+      <p>© {new Date().getFullYear()} {site.name}</p>
+      <a href="/" class="transition hover:text-accent">Back to the portfolio</a>
+    </div>
+  </footer>
+
+  <script>
+    // Table of contents: highlight the section being read
+    const links = new Map(
+      Array.from(document.querySelectorAll<HTMLElement>("[data-toc]")).map((a) => [a.dataset.toc!, a]),
+    );
+    const spy = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          if (!e.isIntersecting) continue;
+          links.forEach((a) => a.removeAttribute("data-on"));
+          links.get(e.target.id)?.setAttribute("data-on", "");
+        }
+      },
+      { rootMargin: "-30% 0px -60% 0px" },
+    );
+    document.querySelectorAll("[data-section]").forEach((s) => spy.observe(s));
+  </script>
+</Layout>

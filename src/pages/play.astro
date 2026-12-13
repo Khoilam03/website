@@ -1,0 +1,646 @@
+---
+// Play against KF-bot in the browser. The network (public/kfbot/kfbot.onnx, exported with
+// `python -m chessnet.export_web`) and its search run in a web worker on the visitor's own
+// device: no server is involved. See src/lib/kf/.
+import Layout from "../layouts/Layout.astro";
+import Header from "../components/Header.astro";
+import BackToPortfolio from "../components/BackToPortfolio.astro";
+import { site } from "../data/site";
+
+const levels = [
+  { key: "casual", label: "Casual", note: "picks moves it likes, with some randomness" },
+  { key: "instinct", label: "Instinct", note: "its first impression, no lookahead" },
+  { key: "thinks", label: "Thinks", note: "searches about 2 seconds a move" },
+  { key: "serious", label: "Serious", note: "searches about 6 seconds a move" },
+];
+const btn =
+  "rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-slate-200 transition hover:border-accent hover:text-accent disabled:pointer-events-none disabled:opacity-40";
+---
+
+<Layout title={`Play KF-bot · ${site.name}`} description="Play chess against KF-bot, a neural-network chess engine that runs entirely in your browser.">
+  <Header />
+  <main class="bg-slate-950">
+    <div class="mx-auto max-w-6xl px-4 pt-6 pb-20 sm:px-6">
+      <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <h1 class="text-2xl font-bold tracking-tight text-white sm:text-3xl">Play KF-bot</h1>
+        <div class="flex flex-wrap items-center gap-3">
+          <a href="/chess" class="text-sm font-semibold text-slate-400 transition hover:text-accent">How KF-bot works →</a>
+          <BackToPortfolio floating={false} />
+        </div>
+      </div>
+      <p class="mt-1 text-sm text-slate-400">Drag or click a piece to move. KF-bot runs on your own device.</p>
+
+      <div class="mt-5 grid gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <!-- ── Board ── -->
+        <div class="mx-auto w-full max-w-[min(100%,calc(100vh-16rem))] lg:mx-0">
+          <div class="mb-2 flex items-center justify-between text-sm">
+            <span class="flex items-center gap-2 font-semibold text-white" data-top-name>KF-bot</span>
+            <span class="font-mono text-xs text-slate-500" data-thinking></span>
+          </div>
+          <div class="flex gap-2 sm:gap-3">
+            <!-- evaluation bar: white share from the bottom -->
+            <div class="relative w-3 shrink-0 overflow-hidden rounded bg-slate-800 sm:w-4" title="KF-bot's evaluation" data-evalbar>
+              <div class="absolute inset-x-0 bottom-0 bg-slate-100 transition-[height] duration-500" style="height:50%" data-evalfill></div>
+            </div>
+            <div class="relative w-full">
+              <div
+                data-board
+                class="grid aspect-square w-full touch-none select-none grid-cols-8 grid-rows-8 overflow-hidden rounded-md shadow-2xl shadow-black/60"
+                role="grid"
+                aria-label="Chess board"
+              >
+              </div>
+              <!-- promotion picker -->
+              <div data-promo hidden class="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/70 backdrop-blur-sm">
+                <div class="rounded-xl border border-white/10 bg-slate-900 p-4 text-center">
+                  <p class="mb-3 text-sm font-semibold text-white">Promote to</p>
+                  <div class="flex gap-2" data-promo-buttons></div>
+                </div>
+              </div>
+              <!-- loading -->
+              <div data-loading class="absolute inset-0 z-30 flex items-center justify-center rounded-md bg-slate-950/80 backdrop-blur-sm">
+                <div class="w-64 text-center">
+                  <p class="font-semibold text-white" data-loading-title>Loading KF-bot…</p>
+                  <div class="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
+                    <div class="h-full w-0 rounded-full bg-accent transition-[width]" data-loading-bar></div>
+                  </div>
+                  <p class="mt-2 font-mono text-xs text-slate-400" data-loading-text>downloading the network</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="mt-2 flex items-center justify-between pl-5 text-sm sm:pl-7">
+            <span class="font-semibold text-white" data-bottom-name>You</span>
+            <span class="font-mono text-xs text-slate-500" data-evaltext></span>
+          </div>
+        </div>
+
+        <!-- ── Panel ── -->
+        <aside class="space-y-5">
+          <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
+            <p class="text-lg font-semibold text-white" data-status>Loading…</p>
+            <p class="mt-1 text-sm text-slate-400" data-substatus></p>
+            <div class="mt-4 flex flex-wrap gap-2">
+              <button type="button" class={btn} data-undo>↶ Take back</button>
+              <button type="button" class={btn} data-flip>⇅ Flip</button>
+              <button type="button" class={btn} data-resign>Resign</button>
+            </div>
+          </div>
+
+          <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
+            <p class="text-xs font-bold uppercase tracking-widest text-slate-400">New game</p>
+            <p class="mt-4 text-sm font-semibold text-slate-200">Strength</p>
+            <div class="mt-2 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Strength">
+              {
+                levels.map((l) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    data-level={l.key}
+                    aria-checked="false"
+                    title={l.note}
+                    class="rounded-lg border border-white/15 px-3 py-2 text-left text-sm transition hover:border-accent aria-checked:border-accent aria-checked:bg-accent-soft"
+                  >
+                    <span class="block font-semibold text-white">{l.label}</span>
+                    <span class="block text-xs leading-snug text-slate-400">{l.note}</span>
+                  </button>
+                ))
+              }
+            </div>
+            <p class="mt-4 text-sm font-semibold text-slate-200">You play</p>
+            <div class="mt-2 grid grid-cols-3 gap-2" role="radiogroup" aria-label="Your colour">
+              {
+                [["w", "White"], ["b", "Black"], ["r", "Random"]].map(([k, label]) => (
+                  <button
+                    type="button"
+                    role="radio"
+                    data-color={k}
+                    aria-checked="false"
+                    class="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white transition hover:border-accent aria-checked:border-accent aria-checked:bg-accent-soft"
+                  >
+                    {label}
+                  </button>
+                ))
+              }
+            </div>
+            <button
+              type="button"
+              data-new
+              class="mt-5 w-full rounded-lg bg-accent px-4 py-3 text-sm font-bold text-slate-950 transition hover:brightness-110 disabled:opacity-40"
+            >
+              Start a new game
+            </button>
+            <p class="mt-2 text-xs text-slate-500">Strength changes apply to the game in progress too.</p>
+          </div>
+
+          <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
+            <p class="text-xs font-bold uppercase tracking-widest text-slate-400">KF-bot's last decision</p>
+            <ul class="mt-3 space-y-2 text-sm" data-candidates>
+              <li class="text-slate-500">Nothing yet.</li>
+            </ul>
+          </div>
+
+          <div class="rounded-2xl border border-white/10 bg-slate-900/80 p-5">
+            <p class="text-xs font-bold uppercase tracking-widest text-slate-400">Moves</p>
+            <ol class="mt-3 grid max-h-56 grid-cols-[2.5rem_1fr_1fr] gap-x-2 gap-y-1 overflow-y-auto font-mono text-sm text-slate-300" data-moves></ol>
+          </div>
+        </aside>
+      </div>
+
+      <p class="mt-12 max-w-3xl text-sm leading-relaxed text-slate-500">
+        The first visit downloads KF-bot's network (about 15 MB) and a WebAssembly runtime; after that your browser caches them.
+        Everything runs on your device, so thinking speed depends on your computer. Want to know how it works?
+        <a href="/chess" class="font-semibold text-accent hover:underline">Read the explainer</a>.
+      </p>
+    </div>
+  </main>
+
+  <style is:global>
+    .sq {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 0;
+      min-height: 0;
+    }
+    .sq.light {
+      background: #dbe4ec;
+    }
+    .sq.dark {
+      background: #6f8fae;
+    }
+    .sq.last.light {
+      background: #c4dcc0;
+    }
+    .sq.last.dark {
+      background: #7fa58a;
+    }
+    .sq.sel {
+      box-shadow: inset 0 0 0 4px rgb(56 209 230 / 0.9);
+    }
+    .sq.check {
+      background: radial-gradient(circle, rgb(244 63 94 / 0.95) 0%, rgb(244 63 94 / 0.45) 45%, transparent 75%), #dbe4ec;
+    }
+    .sq.dark.check {
+      background: radial-gradient(circle, rgb(244 63 94 / 0.95) 0%, rgb(244 63 94 / 0.45) 45%, transparent 75%), #6f8fae;
+    }
+    .sq .dot {
+      position: absolute;
+      width: 30%;
+      height: 30%;
+      border-radius: 9999px;
+      background: rgb(15 23 42 / 0.28);
+      pointer-events: none;
+    }
+    .sq .ring {
+      position: absolute;
+      inset: 4%;
+      border-radius: 9999px;
+      border: 5px solid rgb(15 23 42 / 0.28);
+      pointer-events: none;
+    }
+    .pc {
+      font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "DejaVu Sans", "Apple Symbols", serif;
+      font-size: min(8.6vw, 4.4rem);
+      line-height: 1;
+      pointer-events: none;
+    }
+    @media (min-width: 1024px) {
+      .pc {
+        font-size: min(5.2vw, 4.4rem, calc((100vh - 16rem) / 8 * 0.82));
+      }
+    }
+    .pc.w {
+      color: #fff;
+      -webkit-text-stroke: 1.5px #0f172a;
+      text-shadow: 0 2px 3px rgb(0 0 0 / 0.35);
+    }
+    .pc.b {
+      color: #111827;
+      text-shadow: 0 1px 2px rgb(255 255 255 / 0.25);
+    }
+    .pc.dragging {
+      opacity: 0.25;
+    }
+    .coord {
+      position: absolute;
+      font-size: 10px;
+      font-weight: 700;
+      pointer-events: none;
+    }
+    .coord.file {
+      right: 3px;
+      bottom: 1px;
+    }
+    .coord.rank {
+      left: 3px;
+      top: 1px;
+    }
+    .light .coord {
+      color: #6f8fae;
+    }
+    .dark .coord {
+      color: #dbe4ec;
+    }
+    .ghost {
+      position: fixed;
+      z-index: 60;
+      pointer-events: none;
+      transform: translate(-50%, -50%) scale(1.12);
+    }
+  </style>
+
+  <script>
+    import { Chess, type Move, type Square } from "chess.js";
+
+    // ── settings ──
+    const LEVELS: Record<string, { sims: number; ms: number; sample?: boolean }> = {
+      casual: { sims: 0, ms: 0, sample: true },
+      instinct: { sims: 0, ms: 0 },
+      thinks: { sims: 800, ms: 2000 },
+      serious: { sims: 4000, ms: 6000 },
+    };
+    const GLYPH: Record<string, string> = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+    const VS = "︎"; // text presentation: keeps ♟ from turning into an emoji
+    const FILES = "abcdefgh";
+    const $ = <T extends HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
+
+    // ── elements ──
+    const boardEl = $("[data-board]");
+    const statusEl = $("[data-status]");
+    const subEl = $("[data-substatus]");
+    const thinkingEl = $("[data-thinking]");
+    const movesEl = $("[data-moves]");
+    const candEl = $("[data-candidates]");
+    const evalFill = $("[data-evalfill]");
+    const evalText = $("[data-evaltext]");
+    const topName = $("[data-top-name]");
+    const bottomName = $("[data-bottom-name]");
+    const promoEl = $("[data-promo]");
+    const promoButtons = $("[data-promo-buttons]");
+    const loadingEl = $("[data-loading]");
+    const undoBtn = $<HTMLButtonElement>("[data-undo]");
+    const resignBtn = $<HTMLButtonElement>("[data-resign]");
+    const newBtn = $<HTMLButtonElement>("[data-new]");
+
+    // ── state ──
+    let game = new Chess();
+    let history: string[] = []; // UCI moves from the start
+    let sans: string[] = [];
+    let you: "w" | "b" = "w";
+    let orientation: "w" | "b" = "w";
+    let level = localStorage.getItem("kf-level") ?? "thinks";
+    let colorChoice = localStorage.getItem("kf-color") ?? "w";
+    let ready = false;
+    let thinkId = 0; // results for older ids are ignored
+    let thinking = false;
+    let over: string | null = null;
+    let selected: Square | null = null;
+    let botEval: number | null = null; // White's point of view, -1..1
+    if (!(level in LEVELS)) level = "thinks";
+
+    // ── worker ──
+    const worker = new Worker(new URL("../lib/kf/worker.ts", import.meta.url), { type: "module" });
+    worker.onmessage = (e: MessageEvent) => {
+      const m = e.data;
+      if (m.type === "loading") {
+        const pct = m.total ? (m.loaded / m.total) * 100 : 0;
+        $("[data-loading-bar]").style.width = `${pct}%`;
+        $("[data-loading-text]").textContent = `downloading the network: ${(m.loaded / 1e6).toFixed(1)}${m.total ? ` / ${(m.total / 1e6).toFixed(1)}` : ""} MB`;
+        if (m.total && m.loaded >= m.total) $("[data-loading-text]").textContent = "starting up…";
+      } else if (m.type === "ready") {
+        ready = true;
+        loadingEl.hidden = true;
+        newGame();
+      } else if (m.type === "progress" && m.id === thinkId) {
+        thinkingEl.textContent = `considering ${m.san} · ${m.sims} positions`;
+      } else if (m.type === "move" && m.id === thinkId) {
+        thinking = false;
+        thinkingEl.textContent = "";
+        onBotMove(m);
+      } else if (m.type === "error") {
+        thinking = false;
+        if (!ready) {
+          $("[data-loading-title]").textContent = "KF-bot could not start";
+          $("[data-loading-text]").textContent = m.message;
+        } else {
+          subEl.textContent = `Something went wrong: ${m.message}`;
+        }
+      }
+    };
+    worker.postMessage({ type: "load", url: "/kfbot/kfbot.onnx" });
+
+    // ── board ──
+    const squares = new Map<Square, HTMLDivElement>();
+    function buildBoard() {
+      boardEl.innerHTML = "";
+      squares.clear();
+      for (let row = 0; row < 8; row++) {
+        for (let col = 0; col < 8; col++) {
+          const file = orientation === "w" ? col : 7 - col;
+          const rank = orientation === "w" ? 7 - row : row;
+          const sq = `${FILES[file]}${rank + 1}` as Square;
+          const el = document.createElement("div");
+          el.className = `sq ${(file + rank) % 2 ? "light" : "dark"}`;
+          el.dataset.sq = sq;
+          el.setAttribute("role", "gridcell");
+          if (row === 7) el.insertAdjacentHTML("beforeend", `<span class="coord file">${FILES[file]}</span>`);
+          if (col === 0) el.insertAdjacentHTML("beforeend", `<span class="coord rank">${rank + 1}</span>`);
+          boardEl.append(el);
+          squares.set(sq, el);
+        }
+      }
+    }
+
+    function legalFrom(sq: Square): Move[] {
+      return game.moves({ square: sq, verbose: true });
+    }
+
+    function render() {
+      const last = history.at(-1);
+      const targets = new Map<string, boolean>(); // square -> is capture
+      if (selected) for (const m of legalFrom(selected)) targets.set(m.to, !!m.captured);
+      const checkSq = game.inCheck()
+        ? game.board().flat().find((p) => p && p.type === "k" && p.color === game.turn())?.square
+        : null;
+      for (const [sq, el] of squares) {
+        el.querySelectorAll(".pc,.dot,.ring").forEach((n) => n.remove());
+        const p = game.get(sq);
+        if (p) el.insertAdjacentHTML("beforeend", `<span class="pc ${p.color}">${GLYPH[p.type]}${VS}</span>`);
+        if (targets.has(sq)) el.insertAdjacentHTML("beforeend", `<span class="${targets.get(sq) ? "ring" : "dot"}"></span>`);
+        el.classList.toggle("last", !!last && (last.slice(0, 2) === sq || last.slice(2, 4) === sq));
+        el.classList.toggle("sel", sq === selected);
+        el.classList.toggle("check", sq === checkSq);
+        el.setAttribute("aria-label", `${sq}${p ? `, ${p.color === "w" ? "white" : "black"} ${p.type}` : ""}`);
+      }
+
+      // names: the side at the bottom of the board
+      const bottomIsYou = orientation === you;
+      bottomName.textContent = bottomIsYou ? `You (${you === "w" ? "White" : "Black"})` : `KF-bot (${you === "w" ? "Black" : "White"})`;
+      topName.textContent = bottomIsYou ? `KF-bot (${you === "w" ? "Black" : "White"})` : `You (${you === "w" ? "White" : "Black"})`;
+
+      // eval bar (White's share fills from the bottom when White is at the bottom)
+      if (botEval !== null) {
+        const white = (1 + botEval) / 2;
+        evalFill.style.height = `${(orientation === "w" ? white : 1 - white) * 100}%`;
+        evalFill.className = `absolute inset-x-0 bottom-0 transition-[height] duration-500 ${orientation === "w" ? "bg-slate-100" : "bg-slate-950"}`;
+        $("[data-evalbar]").className = `relative w-3 shrink-0 overflow-hidden rounded sm:w-4 ${orientation === "w" ? "bg-slate-800" : "bg-slate-100"}`;
+        const q = Math.max(-0.999, Math.min(0.999, botEval));
+        const pawns = (111.71 * Math.tan(1.5620688 * q)) / 100;
+        evalText.textContent = `KF-bot's evaluation: ${pawns >= 0 ? "+" : "−"}${Math.abs(pawns).toFixed(1)}`;
+      } else {
+        evalText.textContent = "";
+      }
+
+      // moves
+      movesEl.innerHTML = "";
+      for (let i = 0; i < sans.length; i += 2) {
+        movesEl.insertAdjacentHTML(
+          "beforeend",
+          `<li class="contents"><span class="text-slate-500">${i / 2 + 1}.</span><span>${sans[i]}</span><span>${sans[i + 1] ?? ""}</span></li>`,
+        );
+      }
+      movesEl.scrollTop = movesEl.scrollHeight;
+
+      // status
+      if (over) {
+        statusEl.textContent = over;
+      } else if (!ready) {
+        statusEl.textContent = "Loading…";
+      } else if (game.turn() === you) {
+        statusEl.textContent = game.inCheck() ? "Your move: you're in check" : "Your move";
+      } else {
+        statusEl.textContent = "KF-bot is thinking…";
+      }
+      undoBtn.disabled = !ready || history.length === 0;
+      resignBtn.disabled = !ready || !!over || history.length === 0;
+      document.querySelectorAll<HTMLElement>("[data-level]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.level === level)));
+      document.querySelectorAll<HTMLElement>("[data-color]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.color === colorChoice)));
+    }
+
+    // ── game flow ──
+    function gameOverText(): string | null {
+      if (game.isCheckmate()) return game.turn() === you ? "Checkmate. KF-bot wins." : "Checkmate. You win!";
+      if (game.isStalemate()) return "Draw by stalemate.";
+      if (game.isInsufficientMaterial()) return "Draw: not enough material to mate.";
+      if (game.isThreefoldRepetition()) return "Draw by repetition.";
+      if (game.isDrawByFiftyMoves()) return "Draw by the 50-move rule.";
+      return null;
+    }
+
+    function play(m: { from: string; to: string; promotion?: string }) {
+      const done = game.move(m);
+      history.push(done.from + done.to + (done.promotion ?? ""));
+      sans.push(done.san);
+      selected = null;
+      over = gameOverText();
+      if (over) subEl.textContent = "Start a new game whenever you like.";
+    }
+
+    function askBot() {
+      if (over || game.turn() === you || !ready) return;
+      thinking = true;
+      thinkId++;
+      const cfg = LEVELS[level];
+      worker.postMessage({ type: "think", id: thinkId, history, ...cfg });
+      render();
+    }
+
+    function onBotMove(m: { uci: string; san: string; value: number; sims: number; candidates: { san: string; share: number; q: number }[] }) {
+      if (over || game.turn() === you) return;
+      // value is the expected score for KF-bot; resign a hopeless game after the opening
+      if (!LEVELS[level].sample && m.value < -0.95 && history.length > 30 && m.sims > 0) {
+        over = "KF-bot resigns. You win!";
+        subEl.textContent = "Start a new game whenever you like.";
+        botEval = you === "w" ? 1 : -1;
+        render();
+        return;
+      }
+      play({ from: m.uci.slice(0, 2), to: m.uci.slice(2, 4), promotion: m.uci[4] });
+      botEval = you === "w" ? -m.value : m.value; // m.value is KF-bot's expected score; store White's
+      subEl.textContent = m.sims > 0 ? `KF-bot looked at ${m.sims.toLocaleString()} positions before playing ${m.san}.` : `KF-bot played ${m.san} on instinct.`;
+      candEl.innerHTML = m.candidates
+        .map((c, i) => {
+          const pct = Math.round(c.share * 100);
+          return `<li class="grid grid-cols-[3.5rem_1fr_2.5rem] items-center gap-2">
+            <span class="font-mono font-semibold ${i === 0 ? "text-accent" : "text-slate-200"}">${c.san}</span>
+            <span class="h-2 overflow-hidden rounded-full bg-white/10"><span class="block h-full rounded-full ${i === 0 ? "bg-accent" : "bg-slate-500"}" style="width:${Math.max(pct, 1)}%"></span></span>
+            <span class="text-right font-mono text-xs text-slate-400">${pct}%</span>
+          </li>`;
+        })
+        .join("");
+      candEl.insertAdjacentHTML(
+        "beforeend",
+        `<li class="pt-1 text-xs text-slate-500">${m.sims > 0 ? "Share of the search spent on each move." : "The network's probability for each move."}</li>`,
+      );
+      render();
+    }
+
+    function newGame() {
+      thinkId++;
+      thinking = false;
+      thinkingEl.textContent = "";
+      game = new Chess();
+      history = [];
+      sans = [];
+      over = null;
+      selected = null;
+      botEval = null;
+      you = colorChoice === "r" ? (Math.random() < 0.5 ? "w" : "b") : (colorChoice as "w" | "b");
+      orientation = you;
+      worker.postMessage({ type: "reset" });
+      buildBoard();
+      subEl.textContent = you === "w" ? "You have the white pieces. Good luck!" : "You have the black pieces. KF-bot moves first.";
+      candEl.innerHTML = `<li class="text-slate-500">Nothing yet.</li>`;
+      render();
+      askBot();
+    }
+
+    function takeBack() {
+      if (history.length === 0) return;
+      thinkId++; // ignore a search in progress
+      thinking = false;
+      thinkingEl.textContent = "";
+      // undo to the last position where it was your move, with at least one of your moves undone
+      const moves = history.slice();
+      do {
+        moves.pop();
+      } while (moves.length > 0 && moves.length % 2 !== (you === "w" ? 0 : 1));
+      game = new Chess();
+      history = [];
+      sans = [];
+      over = null;
+      selected = null;
+      for (const u of moves) play({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
+      subEl.textContent = "Took back your last move.";
+      render();
+      askBot(); // only if it is KF-bot's turn (you play Black and undid everything)
+    }
+
+    // ── input: click or drag ──
+    let drag: { from: Square; ghost: HTMLElement; startX: number; startY: number; moved: boolean } | null = null;
+
+    function squareAt(x: number, y: number): Square | null {
+      const el = document.elementFromPoint(x, y)?.closest<HTMLElement>(".sq");
+      return (el?.dataset.sq as Square) ?? null;
+    }
+
+    function tryMove(from: Square, to: Square): boolean {
+      const options = legalFrom(from).filter((m) => m.to === to);
+      if (options.length === 0) return false;
+      if (options.length > 1) {
+        // promotion: let the player pick the piece
+        promoButtons.innerHTML = "";
+        for (const p of ["q", "r", "n", "b"]) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "flex h-14 w-14 items-center justify-center rounded-lg bg-slate-300 transition hover:bg-accent";
+          b.innerHTML = `<span class="pc ${you}" style="font-size:2.6rem">${GLYPH[p]}${VS}</span>`;
+          b.onclick = () => {
+            promoEl.hidden = true;
+            play({ from, to, promotion: p });
+            render();
+            askBot();
+          };
+          promoButtons.append(b);
+        }
+        promoEl.hidden = false;
+        return true;
+      }
+      play({ from, to });
+      render();
+      askBot();
+      return true;
+    }
+
+    const canMove = () => ready && !over && !thinking && game.turn() === you && promoEl.hidden;
+
+    boardEl.addEventListener("pointerdown", (e) => {
+      if (!canMove()) return;
+      const sq = squareAt(e.clientX, e.clientY);
+      if (!sq) return;
+      const piece = game.get(sq);
+      if (selected && sq !== selected && !(piece && piece.color === you)) {
+        if (!tryMove(selected, sq)) {
+          selected = null;
+          render();
+        }
+        return;
+      }
+      if (!piece || piece.color !== you) return;
+      selected = sq;
+      render();
+      const pcEl = squares.get(sq)!.querySelector<HTMLElement>(".pc");
+      if (!pcEl) return;
+      const ghost = pcEl.cloneNode(true) as HTMLElement;
+      ghost.classList.add("ghost");
+      ghost.style.fontSize = getComputedStyle(pcEl).fontSize;
+      ghost.style.left = `${e.clientX}px`;
+      ghost.style.top = `${e.clientY}px`;
+      ghost.hidden = true;
+      document.body.append(ghost);
+      drag = { from: sq, ghost, startX: e.clientX, startY: e.clientY, moved: false };
+      boardEl.setPointerCapture(e.pointerId);
+    });
+
+    boardEl.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      if (!drag.moved && Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 4) {
+        drag.moved = true;
+        drag.ghost.hidden = false;
+        squares.get(drag.from)?.querySelector(".pc")?.classList.add("dragging");
+      }
+      drag.ghost.style.left = `${e.clientX}px`;
+      drag.ghost.style.top = `${e.clientY}px`;
+    });
+
+    function endDrag(e: PointerEvent, cancelled: boolean) {
+      if (!drag) return;
+      const { from, ghost, moved } = drag;
+      drag = null;
+      ghost.remove();
+      squares.get(from)?.querySelector(".pc")?.classList.remove("dragging");
+      if (!moved || cancelled) return; // a click: the piece stays selected
+      const to = squareAt(e.clientX, e.clientY);
+      if (!to || to === from || !tryMove(from, to)) render();
+    }
+    boardEl.addEventListener("pointerup", (e) => endDrag(e, false));
+    boardEl.addEventListener("pointercancel", (e) => endDrag(e, true));
+
+    // ── controls ──
+    document.querySelectorAll<HTMLElement>("[data-level]").forEach((b) =>
+      b.addEventListener("click", () => {
+        level = b.dataset.level!;
+        localStorage.setItem("kf-level", level);
+        render();
+      }),
+    );
+    document.querySelectorAll<HTMLElement>("[data-color]").forEach((b) =>
+      b.addEventListener("click", () => {
+        colorChoice = b.dataset.color!;
+        localStorage.setItem("kf-color", colorChoice);
+        render();
+      }),
+    );
+    newBtn.addEventListener("click", () => ready && newGame());
+    undoBtn.addEventListener("click", takeBack);
+    $("[data-flip]").addEventListener("click", () => {
+      orientation = orientation === "w" ? "b" : "w";
+      buildBoard();
+      render();
+    });
+    resignBtn.addEventListener("click", () => {
+      if (over || !ready) return;
+      thinkId++;
+      thinking = false;
+      thinkingEl.textContent = "";
+      over = "You resigned. KF-bot wins.";
+      subEl.textContent = "Start a new game whenever you like.";
+      render();
+    });
+
+    buildBoard();
+    render();
+  </script>
+</Layout>

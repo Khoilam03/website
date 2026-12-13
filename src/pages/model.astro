@@ -3,6 +3,7 @@
 // Tone: a spec sheet and a set of controls for peers to play with, not a tutorial.
 import Layout from "../layouts/Layout.astro";
 import Header from "../components/Header.astro";
+import BackToPortfolio from "../components/BackToPortfolio.astro";
 import NeuralNetwork from "../components/NeuralNetwork.astro";
 import LossLandscape from "../components/LossLandscape.astro";
 import ModelStats from "../components/ModelStats.astro";
@@ -83,9 +84,7 @@ const slices = [
     <!-- ── Intro: one line of context, the spec, the controls ── -->
     <section class="border-b border-white/5 bg-slate-950 pt-14 pb-14">
       <div class="mx-auto max-w-6xl px-6">
-        <a href="/" class="inline-flex items-center gap-2 text-sm font-semibold text-slate-400 transition hover:text-accent">
-          ← Portfolio
-        </a>
+        <BackToPortfolio href="/" />
         <h1 class="mt-8 text-4xl font-bold tracking-tight text-white sm:text-5xl">Sandbox</h1>
         <p class="mt-4 max-w-2xl text-lg leading-relaxed text-slate-300">
           The network behind the home page, with the controls exposed. It trains from scratch in your browser on a 2-D,
